@@ -1,9 +1,22 @@
 {
   "common": {
     "name": "yamaha",
-    "version": "3.3.0",
+    "version": "3.4.0",
     "nogit": true,
     "news": {
+      "3.4.0": {
+        "en": "The UDP push port 41100 is reported to js-controller 8 as UDP port, which warns when a port is used twice. Before, js-controller 8 listed it as TCP port\nAdapter requires node.js >= 22.19.0 now",
+        "de": "Der UDP-Push-Port 41100 wird an js-controller 8 als UDP-Port gemeldet, der warnt, wenn ein Port doppelt benutzt wird. Vorher führte js-controller 8 ihn als TCP-Port\nDer Adapter benötigt jetzt node.js >= 22.19.0",
+        "ru": "UDP push-порт 41100 сообщается js-controller 8 как UDP-порт; js-controller предупреждает, если порт используется дважды. Раньше js-controller 8 указывал его как TCP-порт\nТеперь адаптеру требуется node.js >= 22.19.0",
+        "pt": "A porta push UDP 41100 é comunicada ao js-controller 8 como porta UDP, que avisa quando uma porta é usada duas vezes. Antes, o js-controller 8 a listava como porta TCP\nO adaptador agora requer node.js >= 22.19.0",
+        "nl": "De UDP-pushpoort 41100 wordt aan js-controller 8 gerapporteerd als UDP-poort, die waarschuwt wanneer een poort twee keer wordt gebruikt. Vroeger vermeldde js-controller 8 dat als TCP-poort\nVoor de adapter is nu node.js >= 22.19.0 nodig",
+        "fr": "Le port push UDP 41100 est signalé à js-controller 8 comme port UDP, qui avertit lorsqu'un port est utilisé deux fois. Auparavant, js-controller 8 l'indiquait comme port TCP\nL'adaptateur nécessite désormais node.js >= 22.19.0",
+        "it": "La porta push UDP 41100 viene segnalata a js-controller 8 come porta UDP, che avvisa quando una porta viene usata due volte. Prima js-controller 8 la indicava come porta TCP\nL'adattatore ora richiede node.js >= 22.19.0",
+        "es": "El puerto push UDP 41100 aparece en el js-controller 8 como puerto UDP, que avisa cuando un puerto se usa dos veces. Antes, js-controller 8 lo ponía como puerto TCP\nEl adaptador ahora necesita node.js >= 22.19.0",
+        "pl": "Port push UDP 41100 jest zgłaszany do js-controller 8 jako port UDP, który ostrzega, gdy port jest używany dwukrotnie. Wcześniej js-controller 8 wykazywał go jako port TCP\nAdapter wymaga teraz node.js >= 22.19.0",
+        "uk": "UDP push-порт 41100 повідомляється js-controller 8 як UDP-порт; js-controller попереджає, коли порт використовується двічі. Раніше js-controller 8 вказував його як TCP-порт\nТепер адаптеру потрібен node.js >= 22.19.0",
+        "zh-cn": "UDP 推送端口 41100 作为 UDP 端口报告给 js-controller 8，当一个端口被两次使用时，它会发出警告。以前，js-controller 8 将其列为 TCP 端口\n适配器现在需要 node.js >= 22.19.0"
+      },
       "3.3.0": {
         "en": "New Expert tab with a diagnostics report for GitHub issues.\nYNCA, MusicCast and XML datapoints now share names, roles and value lists.\nThe YNCA input dropdown shows your input names; advanced.inputNames.* is removed.\nAdaptive DRC is a switch everywhere; on MusicCast-only devices sleep is a dropdown and bass and treble are in dB.\nThe Zone B name moves to multiroom.zoneB.zoneName.",
         "de": "Neuer Reiter Experte mit Diagnosebericht für GitHub-Issues.\nDatenpunkte von YNCA, MusicCast und XML haben jetzt dieselben Namen, Rollen und Wertelisten.\nDas YNCA-Eingangs-Dropdown zeigt deine Eingangsnamen; advanced.inputNames.* entfällt.\nAdaptive DRC ist überall ein Schalter; auf reinen MusicCast-Geräten ist sleep ein Dropdown, Bass und Höhen stehen in dB.\nDer Name von Zone B zieht nach multiroom.zoneB.zoneName.",
@@ -81,19 +94,6 @@
         "pl": "Amplitunery sprzed 2010 pokazują, co gra; każdy wpis listy to osobny punkt danych; listy wyboru w języku ioBroker; player.playback używa kodów ioBroker.",
         "uk": "Ресивери до 2010 року показують, що грає; кожен запис списку — окрема точка даних; списки вибору мовою ioBroker; player.playback використовує коди ioBroker.",
         "zh-cn": "2010 年前的功放可显示正在播放的内容；每个列表条目都是独立数据点；下拉列表以 ioBroker 语言显示名称；player.playback 使用 ioBroker 代码。"
-      },
-      "3.0.1": {
-        "en": "The notes the Admin shows before an update are short now: what changes, one example old → new, and a link to the details.",
-        "de": "Die Hinweise, die der Admin vor einem Update zeigt, sind jetzt kurz: was sich ändert, ein Beispiel alt → neu und ein Link zu den Details.",
-        "ru": "Уведомления, которые Admin показывает перед обновлением, теперь короткие: что меняется, пример старое → новое и ссылка на подробности.",
-        "pt": "As notas que o Admin mostra antes de uma atualização agora são curtas: o que muda, um exemplo antigo → novo e um link para os detalhes.",
-        "nl": "De meldingen die de Admin vóór een update toont, zijn nu kort: wat er verandert, één voorbeeld oud → nieuw en een link naar de details.",
-        "fr": "Les notes affichées par l'Admin avant une mise à jour sont courtes : ce qui change, un exemple ancien → nouveau et un lien vers les détails.",
-        "it": "Le note che l'Admin mostra prima di un aggiornamento ora sono brevi: cosa cambia, un esempio vecchio → nuovo e un link ai dettagli.",
-        "es": "Los avisos que muestra el Admin antes de una actualización ahora son breves: qué cambia, un ejemplo antiguo → nuevo y un enlace a los detalles.",
-        "pl": "Komunikaty, które Admin pokazuje przed aktualizacją, są teraz krótkie: co się zmienia, przykład stare → nowe i link do szczegółów.",
-        "uk": "Повідомлення, які Admin показує перед оновленням, тепер короткі: що змінюється, приклад старе → нове та посилання на подробиці.",
-        "zh-cn": "Admin 在更新前显示的提示现在很简短：变更内容、一个新旧对照示例和详情链接。"
       }
     },
     "titleLang": {
