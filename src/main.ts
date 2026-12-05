@@ -50,6 +50,7 @@ import { isExcluded } from "./lib/discovered-store";
 import { type DeviceStores, deviceStoresOf, rememberedDevices } from "./lib/device-stores";
 import { identityFrom, mergeIdentity, sameDevice, storedIdentity, type DeviceIdentity } from "./lib/device-identity";
 import { YxcPushReceiver } from "./lib/yxc/push-receiver";
+import { registerUsedResource } from "./lib/used-resources";
 import { PushLiveness } from "./lib/yxc/push-liveness";
 import { YamahaDeviceManagement } from "./device-management";
 import type { DeviceRecord } from "./lib/types";
@@ -666,6 +667,8 @@ export class Yamaha extends utils.Adapter {
         log: this.log,
         schedule: (cb, ms) => this.setTimeout(cb, ms),
         cancel: handle => this.clearTimeout(handle),
+        // js-controller 8 lists the UDP push port per host and warns when another instance uses it too.
+        onListening: (port, bind) => void registerUsedResource(this, "udpPort", bind ? { port, bind } : { port }),
       });
       this.pushReceiver = pushReceiver;
       pushReceiver.start();

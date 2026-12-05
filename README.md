@@ -69,6 +69,7 @@ For details and how to disable it, see the [Sentry plugin documentation](https:/
 ## Changelog
 
 ### **WORK IN PROGRESS**
+- (@GermanBluefox) The UDP push port 41100 is reported to js-controller 8 as UDP port, which warns when a port is used twice. Before, js-controller 8 listed it as TCP port
 - (copilot) Adapter requires node.js >= 22.19.0 now
 
 <!--
