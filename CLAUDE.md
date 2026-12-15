@@ -501,7 +501,7 @@ gebraucht (`snapshotExistingDatapoints`, VOR Aufräumen und Verbinden), weil `up
 Anfassen `extendObject` fährt — sonst meldete jeder Neustart den ganzen Baum als neu. (b) Geräte
 verbinden asynchron und parallel, deshalb ein 5-Sekunden-Nachlauf (`DATAPOINT_BALANCE_SETTLE_MS`)
 statt einer Zeile je Gerät: EINE Umschaltung, EIN Ergebnis. Gezählt werden NUR `state`-Objekte,
-nicht die Kanäle/Geräteknoten drumherum. Regel-Herkunft: Memory `feedback_datenpunkt_bilanz_im_log`.
+nicht die Kanäle/Geräteknoten drumherum. Regel-Herkunft: Memory `feedback_adapter_verantwortet_datenpunkte`.
 **Aufräumen nie gefüllter Datenpunkte:** nur beim Abschluss eines Einlesens (`settleDeviceTree`, Abschnitt „Einlesen und
 Eingelesen“) — nie beim Verbinden, nie im Bilanz-Durchgang.
 
