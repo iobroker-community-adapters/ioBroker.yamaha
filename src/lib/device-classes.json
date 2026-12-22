@@ -1,5 +1,5 @@
 {
-  "_comment": "Model-name prefixes per device class — the ONE table device-type.ts matches a reported model against (the longest matching prefix wins, so WXA/WXC stay stereo devices before WX speakers) and the catalog gate A15 compares the research sources of device-sources.json with: every model family a source names stands here.",
+  "_comment": "Model-name prefixes per device class — the ONE table device-type.ts matches a reported model against (the longest matching prefix wins, so WXA/WXC stay stereo devices before WX speakers) and the catalog gate A15 compares the research sources of device-sources.json with: every model family a source names stands here. WCX is how the openHAB MusicCast binding spells the WXC-50.",
   "families": {
     "RX-V": "avReceiver",
     "RX-A": "avReceiver",
@@ -16,6 +16,7 @@
     "RN-": "stereoReceiver",
     "WXA": "stereoReceiver",
     "WXC": "stereoReceiver",
+    "WCX": "stereoReceiver",
     "A-S": "stereoReceiver",
     "R-S": "stereoReceiver",
     "NP-": "stereoReceiver",

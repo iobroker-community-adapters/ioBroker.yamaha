@@ -11,7 +11,8 @@
 // 7. It plays a counterpart that answers wrong — section 7 below (`fault`, round 124).
 // 8. It notes every address of this machine the adapter names to others — in a datagram, or in what a server of the
 //    adapter writes to a connection (SSDP location, an mDNS record, a description) — as an `advertise` line in <pid>.net
-//    (round 124, D17, krobi 2026-10-03 00:27: the advertised address is the chosen one).
+//    (round 124, D17, krobi 2026-10-03 00:27: the advertised address is the chosen one), with the interface it left
+//    through and what the fleet master of that process may announce (round 180: per interface only its own addresses).
 // The ioBroker databases (ports from the controller's own iobroker.json) are never cut nor recorded: they are the
 // platform, not the counterpart.
 // Fleet master (.consistency-master/test/network-hook.js) — never edit the copy in an adapter.
@@ -29,6 +30,9 @@ const dir = process.env.RESOURCE_PROBE_DIR;
 if (!dir) {
   throw new Error("network hook: RESOURCE_PROBE_DIR is not set — load it through adapterEnv()");
 }
+// the probe every start loads first (`adapterEnv()`): it keeps a datagram from the network around the test out of every
+// start, and what counts as an address of this machine is its one reading (round 173)
+const { fromThisMachine } = require("./resource-probe.js");
 const flag = path.join(dir, "outage");
 // js-controller reads <root>/iobroker-data/iobroker.json; the harness starts the adapter in <root>/node_modules/<adapter>.
 const config = process.env.IOBROKER_DATA_DIR
@@ -56,23 +60,35 @@ const root = process.cwd();
 // emit wrapper stands in the stack of the datagram an unbound socket sends again from `listening`, and the adapter's
 // socket counted as a hook's — never counted). Its frames are passed like node's own.
 const PROBE = path.join(__dirname, "resource-probe.js");
-const byHook = () => {
+// the frames of the stack past node, this hook and the probe, the caller's first — each with its file and its path from
+// the working directory
+/** @type {(depth: number) => { file: string, rel: string }[]} */
+const ownFrames = depth => {
   const limit = Error.stackTraceLimit;
-  Error.stackTraceLimit = 80;
+  Error.stackTraceLimit = depth;
   const stack = new Error().stack || "";
   Error.stackTraceLimit = limit;
-  let hook = false;
+  const frames = [];
   for (const line of stack.split("\n").slice(2)) {
     const m = line.match(/\(?((?:file:\/\/)?\/[^():]+):\d+/);
     if (!m || line.includes("node:") || line.includes(__filename) || line.includes(PROBE)) {
       continue;
     }
     const file = m[1].replace("file://", "");
-    const rel = path.relative(root, file);
-    if (!rel.startsWith("..") && !rel.startsWith("node_modules") && !/(^|\/)test\//.test(rel)) {
+    frames.push({ file, rel: path.relative(root, file) });
+  }
+  return frames;
+};
+// a frame of the adapter's own code: below the working directory, outside node_modules and every test folder
+/** @type {(frame: { rel: string }) => boolean} */
+const adapterFrame = ({ rel }) => !rel.startsWith("..") && !rel.startsWith("node_modules") && !/(^|\/)test\//.test(rel);
+const byHook = () => {
+  let hook = false;
+  for (const frame of ownFrames(80)) {
+    if (adapterFrame(frame)) {
       return false;
     }
-    if (/\/test\//.test(file) && !file.includes("/node_modules/")) {
+    if (/\/test\//.test(frame.file) && !frame.file.includes("/node_modules/")) {
       hook = true;
     }
   }
@@ -81,7 +97,8 @@ const byHook = () => {
 const record = (entry, hook = byHook()) =>
   fs.appendFileSync(log, `${JSON.stringify(hook ? { ...entry, hook } : entry)}\n`);
 // 3. It counts every call to a counterpart with its time — each HTTP request, each fetch, each UDP datagram, each raw TCP
-//    connection — one JSON line per call in RESOURCE_PROBE_DIR/<pid>.calls, against the limits the adapter declares in
+//    connection and each write on it (a corked batch once, round 172) — one JSON line per call in
+//    RESOURCE_PROBE_DIR/<pid>.calls, against the limits the adapter declares in
 //    src/lib/api-limits.json (round 100, krobi 2026-10-07 10:14: API limits are defined in the adapter and checked).
 const calls = path.join(dir, `${process.pid}.calls`);
 // The process's pulse (round 124, red-proof run 2026-10-16): a process blocked on a call that never ends writes no
@@ -144,10 +161,8 @@ const requestOf = (method, pathname) => ({
 //     Connect's 10 event channels, counts from the send to that end; round 171).
 const bodies = path.join(dir, `${process.pid}.bodies`);
 const closedLog = path.join(dir, `${process.pid}.closed`);
-const noteBody = (n, body) => {
-  if (n === undefined || body === undefined || body === null) {
-    return;
-  }
+// the first 1024 characters of a body as a text, or undefined
+const bodyText = body => {
   const text =
     typeof body === "string"
       ? body
@@ -156,8 +171,15 @@ const noteBody = (n, body) => {
         : body instanceof URLSearchParams
           ? body.toString()
           : undefined;
-  if (text !== undefined && text !== "") {
-    fs.appendFileSync(bodies, `${JSON.stringify({ n, body: text.slice(0, 1024) })}\n`);
+  return text === undefined || text === "" ? undefined : text.slice(0, 1024);
+};
+const noteBody = (n, body) => {
+  if (n === undefined || body === undefined || body === null) {
+    return;
+  }
+  const text = bodyText(body);
+  if (text !== undefined) {
+    fs.appendFileSync(bodies, `${JSON.stringify({ n, body: text })}\n`);
   }
 };
 const ended = new Set();
@@ -207,7 +229,8 @@ const closeTracked = (n, response) => {
 //    answer reaches the adapter ANSWER_DELAY_MS late: a fixture answers within milliseconds, and a limiter that frees its
 //    place after the send would hold one call too many unseen. 20 ms lies above a timer's lateness (0–3 ms, 20 timers
 //    of 150 ms on the development Mac, 2026-11-05). Round 171: with the answer's status (`{ t, n, status }`) — an error
-//    window counts the calls answered with 400 and up (Home Connect: "Error Limit (10 per 10 minutes)").
+//    window counts the calls answered with 400 and up (`errors: true`), a series window the unbroken series of them
+//    (`errors: "successive"`, round 172 — Home Connect: "10 successive requests … which result in an error").
 const answeredLog = path.join(dir, `${process.pid}.answered`);
 const ANSWER_DELAY_MS = process.env.INVENTORY_COUNTED === "1" ? 20 : 0;
 const answered = (n, status) => {
@@ -229,7 +252,8 @@ const handOver = (n, response) => {
     return response;
   });
 };
-// 6. It notes every answer a counterpart sends — data on a connection, a datagram, a fetch response — at most one line
+// 6. It notes every answer a counterpart sends — data on a connection, a datagram, a fetch response, and (round 174)
+//    a request that reaches an http server of the adapter — at most one line
 //    per counterpart and second in RESOURCE_PROBE_DIR/<pid>.answers (round 104, krobi 2026-10-03 12:01 for every
 //    listener: if the adapter cannot communicate, that is a fatal error — whether the adapter still
 //    talks to anything is whether an answer still arrives, not whether it still sends).
@@ -337,7 +361,10 @@ const silenceIfHung = socket => {
 //    RESOURCE_PROBE_DIR holds `500`, `429`, `empty` or `drift`, HTTP answers the adapter gets (fetch and http/https) are
 //    replaced — that status with an empty body (429 with `retry-after: 97`), an empty 200, or the real answer with its
 //    JSON drifted: of every object's keys the first of each three is gone, the second null, the third of another type.
-//    A 429 and `500all` (round 125, D21: a series of errors) replace every answer. A 500, an empty 200 and drift replace the first answer to each request (method,
+//    A 429 and `500all` (round 125, D21: a series of errors) replace every answer. `500press` (round 172, R172-21: the
+//    error press) replaces the answer of every call that fits a `match` in RESOURCE_PROBE_DIR/press-errors — read with
+//    test/counterparts.js, the one reading of test/fleet-suites.js, body included, so an http call is judged at its
+//    answer — and lets every other call through (a login keeps its answer). A 500, an empty 200 and drift replace the first answer to each request (method,
 //    host, port, path) of a process under that fault and let the repeat through: a wrong answer to every call stops a login-first adapter
 //    at its login, and it never asks for data (homeconnect retried its token for a minute, red-proof run 2026-10-16).
 //    Every request of the adapter is noted in RESOURCE_PROBE_DIR/<pid>.requests with the fault it met; the call itself
@@ -350,7 +377,17 @@ const faultWord = () => {
     return "";
   }
 };
-const FAULTS = new Set(["500", "429", "empty", "drift", "500all"]);
+const FAULTS = new Set(["500", "429", "empty", "drift", "500all", "500press"]);
+// R172-21: the counterparts an error press presses — their `match`, written by test/fleet-suites.js
+const pressErrors = path.join(dir, "press-errors");
+const pressedCall = call => {
+  try {
+    const { fits } = require(path.join(__dirname, "counterparts.js"));
+    return JSON.parse(fs.readFileSync(pressErrors, "utf8")).some(match => fits(call, match));
+  } catch {
+    return false; // no list or no reading: no 500 — the press verdict names the window that never filled
+  }
+};
 const requests = path.join(dir, `${process.pid}.requests`);
 const answeredWrong = new Set();
 // a long number in a path is a time or a counter, not another request
@@ -359,12 +396,16 @@ const requestKey = (method, host, port, pathname) =>
     /\d{6,}/g,
     "#",
   );
-// the fault this request meets ("" for none), noted with the request
-const faultFor = key => {
+// the fault this request meets ("" for none), noted with the request; `call` (host, port, method, path, body) for
+// `500press`
+/** @type {(key: string, call?: { host?: string, port?: unknown, method?: string, path?: string, body?: string }) => string} */
+const faultFor = (key, call = undefined) => {
   const mode = faultWord();
   let met = "";
   if (mode === "429" || mode === "500all") {
     met = mode;
+  } else if (mode === "500press") {
+    met = call !== undefined && pressedCall(call) ? mode : "";
   } else if (FAULTS.has(mode) && !answeredWrong.has(`${mode} ${key}`)) {
     answeredWrong.add(`${mode} ${key}`);
     met = mode;
@@ -406,10 +447,87 @@ const driftText = text => {
     return text; // not JSON — it goes on as it came
   }
 };
-const faultStatus = mode => (mode === "500" || mode === "500all" ? 500 : mode === "429" ? 429 : 200);
+const faultStatus = mode => (["500", "500all", "500press"].includes(mode) ? 500 : mode === "429" ? 429 : 200);
 /** @type {(mode: string) => Record<string, string>} */
 // round 171 (limits audit #26): 97 s — a fixed one-minute fallback after any 429 waits too short and shows it
 const faultHeaders = mode => (mode === "429" ? { "retry-after": "97" } : {});
+// Section 7 for the messages of a stream (round 177): under `drift` a JSON message a counterpart sends over UDP, a
+// WebSocket or MQTT reaches the adapter drifted like an HTTP answer — the first message of each kind (its way and its
+// top-level keys) per process, the repeat as it came; a message that is no JSON object or array goes on as it came. Only
+// a `message` listener the adapter's own code adds is fed so: a fixture's listener and a library's inner one get the
+// message as it came (a `once` listener too — node's wrapper must stay what it removes). Every kind a listener of the
+// adapter gets is noted once per fault in RESOURCE_PROBE_DIR/<pid>.messages.
+const messagesLog = path.join(dir, `${process.pid}.messages`);
+const messageNoted = new Set();
+// the adapter's own code adds the listener: the first frame past node, this hook and the probe lies in the adapter
+const addedByAdapter = () => {
+  const [first] = ownFrames(30);
+  return first !== undefined && adapterFrame(first);
+};
+// where the payload of a `message` event stands and which way it came: dgram (msg, rinfo), MQTT (topic, payload) on a
+// client with a stream, a WebSocket (data, isBinary) on a socket
+/** @type {(emitter: any, args: unknown[]) => { at: number, way: string } | undefined} */
+const messageWay = (emitter, args) => {
+  const rinfo = /** @type {{ address?: unknown }} */ (args[1]);
+  if (emitter instanceof dgram.Socket) {
+    return rinfo && typeof rinfo.address === "string" ? { at: 0, way: `udp ${rinfo.address}` } : undefined;
+  }
+  if (typeof args[0] === "string" && (Buffer.isBuffer(args[1]) || typeof args[1] === "string") && emitter.stream) {
+    return { at: 1, way: `mqtt ${args[0]}` };
+  }
+  return emitter._socket instanceof net.Socket ? { at: 0, way: "ws" } : undefined;
+};
+/** @type {(emitter: unknown, args: unknown[]) => unknown[]} */
+const driftedMessage = (emitter, args) => {
+  const how = messageWay(emitter, args);
+  const payload = how === undefined ? undefined : args[how.at];
+  const text =
+    typeof payload === "string"
+      ? payload
+      : payload instanceof Uint8Array
+        ? Buffer.from(payload).toString("utf8")
+        : undefined;
+  let parsed;
+  try {
+    parsed = text === undefined ? undefined : JSON.parse(text);
+  } catch {
+    return args; // not JSON — it goes on as it came
+  }
+  if (how === undefined || parsed === null || typeof parsed !== "object") {
+    return args;
+  }
+  const key = `${how.way} ${Array.isArray(parsed) ? "[]" : Object.keys(parsed).sort().join(",")}`;
+  const fault = faultWord() === "drift" && !messageNoted.has(`drift ${key}`) ? "drift" : "";
+  if (!messageNoted.has(`${fault} ${key}`)) {
+    messageNoted.add(`${fault} ${key}`);
+    fs.appendFileSync(messagesLog, `${JSON.stringify({ t: Date.now(), key, fault })}\n`);
+  }
+  if (!fault) {
+    return args;
+  }
+  const out = [...args];
+  const drifted = JSON.stringify(drift(parsed));
+  out[how.at] = typeof payload === "string" ? drifted : Buffer.from(drifted);
+  return out;
+};
+/** @type {(add: Native) => Native} */
+const feedingDrift = add =>
+  /** @this {unknown} */
+  function (event, listener) {
+    if (event !== "message" || typeof listener !== "function" || "listener" in listener || !addedByAdapter()) {
+      return add.call(this, event, listener);
+    }
+    /** @this {unknown} */
+    const fed = function (/** @type {unknown[]} */ ...args) {
+      return listener.apply(this, driftedMessage(this, args));
+    };
+    // node's removeListener and listeners() read `listener` — the adapter removes and sees its own function
+    fed.listener = listener;
+    return add.call(this, event, fed);
+  };
+EventEmitter.prototype.on = feedingDrift(/** @type {Native} */ (EventEmitter.prototype.on));
+EventEmitter.prototype.addListener = EventEmitter.prototype.on;
+EventEmitter.prototype.prependListener = feedingDrift(/** @type {Native} */ (EventEmitter.prototype.prependListener));
 const refused = () => Object.assign(new Error("connect ECONNREFUSED (outage switch)"), { code: "ECONNREFUSED" });
 const reset = () => Object.assign(new Error("read ECONNRESET (outage switch)"), { code: "ECONNRESET" });
 const optionsOf = args => {
@@ -518,6 +636,11 @@ const socketWrite = /** @type {Native} */ (net.Socket.prototype.write);
 // Round 104 (krobi 2026-10-07 10:14: API limits are defined in the adapter and checked): every
 // write on such a connection is a call of kind `tcp-write` — a device protocol on one socket (YNCA, NUT, MQTT) sends its
 // commands there, and until now only the connections were counted, so no command limit was ever judged.
+// Round 172 (govee 2026-11-08): a corked batch — the writes between cork() and the uncork() that empties it — leaves as
+// one write and counts once; mqtt-packet 9 writes one CONNECT in 13 pieces under cork (a SUBSCRIBE in 6, a PUBLISH in 5),
+// and counting each piece put one connection at 21 calls, a number a library update could change without one more
+// message on the wire.
+const batched = new WeakSet();
 /** @this {net.Socket} */
 function causeWrite(...args) {
   if (open.has(this) && down()) {
@@ -526,12 +649,25 @@ function causeWrite(...args) {
   }
   silenceIfHung(this);
   const target = targets.get(this);
-  if (target !== undefined && open.has(this) && rawOut.has(this)) {
+  if (target !== undefined && open.has(this) && rawOut.has(this) && !batched.has(this)) {
     count("tcp-write", target.host, target.port);
+    if (this.writableCorked > 0) {
+      batched.add(this);
+    }
   }
   return socketWrite.apply(this, args);
 }
 net.Socket.prototype.write = causeWrite;
+const socketUncork = /** @type {Native} */ (net.Socket.prototype.uncork);
+/** @this {net.Socket} */
+function endBatch(...args) {
+  const out = socketUncork.apply(this, args);
+  if (this.writableCorked === 0) {
+    batched.delete(this);
+  }
+  return out;
+}
+net.Socket.prototype.uncork = endBatch;
 // Round 107: TLS started on a connection that is already open (STARTTLS, `tls.connect({ socket })`) — the TLS socket
 // writes and reads through the native handle of the one below, so it takes over that one's record: its writes are
 // calls, its data is an answer, and it is cut, silenced and hung like it.
@@ -618,6 +754,8 @@ for (const mod of [require("node:http"), require("node:https")]) {
       }
       try {
         const req = original.apply(this, args);
+        // R172-21: the body the error press judges a call by
+        let sent;
         if (n !== undefined) {
           // section 10: the body as the adapter writes it, and the end of the call
           const write = req.write;
@@ -626,6 +764,7 @@ for (const mod of [require("node:http"), require("node:https")]) {
           const note = chunk => {
             if (!noted && chunk !== undefined && typeof chunk !== "function") {
               noted = true;
+              sent = bodyText(chunk);
               noteBody(n, chunk);
             }
           };
@@ -639,16 +778,26 @@ for (const mod of [require("node:http"), require("node:https")]) {
           };
           req.once("close", () => closed(n));
         }
-        const mode =
-          outermost && host !== undefined && !keep.has(Number(port)) && !byHook()
-            ? faultFor(requestKey(method, String(host).replace(/:\d+$/, ""), port, pathname))
-            : "";
-        if (mode) {
+        const faulty = outermost && host !== undefined && !keep.has(Number(port)) && !byHook();
+        const key = faulty ? requestKey(method, String(host).replace(/:\d+$/, ""), port, pathname) : "";
+        // R172-21: the error press judges a call by its counterpart, its body included — so at its answer
+        const late = faulty && faultWord() === "500press";
+        const mode = faulty && !late ? faultFor(key) : "";
+        if (mode || late) {
           const emit = req.emit;
           req.emit = function faultEmit(event, ...rest) {
-            return event === "response"
-              ? emit.call(this, event, faultResponse(mode, rest[0]))
-              : emit.call(this, event, ...rest);
+            if (event !== "response") {
+              return emit.call(this, event, ...rest);
+            }
+            const met = late
+              ? faultFor(key, {
+                  host: String(host).replace(/:\d+$/, ""),
+                  port,
+                  ...requestOf(method, pathname),
+                  body: sent,
+                })
+              : mode;
+            return emit.call(this, event, met ? faultResponse(met, rest[0]) : rest[0]);
           };
         }
         if (n !== undefined) {
@@ -755,13 +904,20 @@ function cutServerEmit(event, ...args) {
       return false;
     }
     track(args[0], { host: args[0].remoteAddress, port: args[0].remotePort });
-    // section 8: what a server of the adapter writes to this connection
+    // section 8: what a server of the adapter writes to this connection, through the interface it was reached on
     const served = args[0];
     const write = served.write;
     served.write = function advertWrite(chunk, ...rest) {
-      noteAdvert("tcp", chunk);
+      noteAdvert("tcp", chunk, outward.get(String(canonical(served.localAddress))), false);
       return write.call(this, chunk, ...rest);
     };
+  }
+  // Round 174: a request that reaches an http server of the adapter is something a client sent in on the adapter's own
+  // port. Node's parser reads it off the handle, so no "data" event of the socket shows it — noted here with that port
+  // under a kind of its own: the suite "a taken port" reads where a start was first asked something over a port, and
+  // a request the adapter serves is no answer of a counterpart — no reader counts an "asked" line as a path.
+  if ((event === "request" || event === "upgrade") && args[0]?.socket instanceof net.Socket) {
+    answer("asked", args[0].socket.remoteAddress, args[0].socket.remotePort, args[0].socket.localPort);
   }
   return serverEmit.call(this, event, ...args);
 }
@@ -824,16 +980,15 @@ const cutFetch = (...args) => {
     closed(n);
     return Promise.reject(new TypeError("fetch failed", { cause: refused() }));
   }
+  const fetchMethod = args[1]?.method ?? (args[0] instanceof Request ? args[0].method : "GET");
   const mode =
     target !== undefined && !keep.has(/** @type {number} */ (targetPort)) && !byHook()
-      ? faultFor(
-          requestKey(
-            args[1]?.method ?? (args[0] instanceof Request ? args[0].method : "GET"),
-            target,
-            targetPort,
-            targetPath,
-          ),
-        )
+      ? faultFor(requestKey(fetchMethod, target, targetPort, targetPath), {
+          host: target,
+          port: targetPort,
+          ...requestOf(fetchMethod, targetPath),
+          body: bodyText(args[1]?.body),
+        })
       : "";
   if (mode) {
     if (mode !== "drift") {
@@ -924,6 +1079,25 @@ Object.defineProperty(globalThis, "fetch", {
 });
 
 // UDP: where each socket binds, which groups it joins on which interface, where its multicast leaves, where it sends.
+// Round 173: the ports this process sent a datagram from — a datagram from one of them is its own come back (the
+// multicast loop of a responder's advertisement, `cutEmit`). A port stays OWN_LOOP_MS after its socket closed (the
+// datagram of a socket that sends and closes comes back after the close), then it is forgotten: whoever sends from it
+// later is a counterpart. R173-46: until then every port the process ever bound was its own for good — one it only
+// listens on never sends, and a closed one is another program's a moment later.
+const OWN_LOOP_MS = 1000;
+/** @type {Map<number, number>} port → 0 while a socket that sent from it lives, else the time it closed */
+const sentFrom = new Map();
+const ownPort = port => {
+  const closed = sentFrom.get(port);
+  if (closed === undefined) {
+    return false;
+  }
+  if (closed !== 0 && Date.now() - closed > OWN_LOOP_MS) {
+    sentFrom.delete(port);
+    return false;
+  }
+  return true;
+};
 const bind = /** @type {Native} */ (dgram.Socket.prototype.bind);
 /** @this {dgram.Socket} */
 function recordBind(...args) {
@@ -947,33 +1121,152 @@ const setMulticastInterface = dgram.Socket.prototype.setMulticastInterface;
 /** @this {dgram.Socket} */
 function recordEgress(iface) {
   record({ kind: "egress", id: idOf(this), iface });
+  egressOf.set(this, iface);
   return setMulticastInterface.call(this, iface);
 }
 dgram.Socket.prototype.setMulticastInterface = recordEgress;
-// Section 8: the IPv4 literals of a payload that are an address of this machine, each recorded once per way.
-const ownAddresses = new Set(
-  Object.values(require("node:os").networkInterfaces())
-    .flatMap(list => list ?? [])
-    .filter(i => i.family === "IPv4")
-    .map(i => i.address),
-);
+// Section 8: the addresses of this machine a payload names — IPv4 literals, bracketed IPv6 literals and, in an mDNS
+// datagram, the A and AAAA records — each recorded once per way, address and the interface the payload left through.
+// Round 180 (R180-10, finding 74d84aa54d89; RFC 6762 §6.2, UPnP Device Architecture 2.0 §1.2.2): an announcement names
+// the addresses of the interface it goes out on; until then only IPv4 literals were read and no interface was noted.
+/** @type {WeakMap<object, string>} socket → the multicast interface it was given */
+const egressOf = new WeakMap();
+// one form per address: an IPv4 (also from its IPv4-mapped IPv6 form), an IPv6 compressed and lower case, no zone
+const canonical = at => {
+  if (typeof at !== "string") {
+    return undefined;
+  }
+  const bare = at.replace(/%.*$/, "");
+  const v4 = bare.replace(/^::ffff:/i, "");
+  if (net.isIPv4(v4)) {
+    return v4;
+  }
+  return net.isIPv6(bare) ? new URL(`http://[${bare}]/`).hostname.slice(1, -1) : undefined;
+};
+/** @type {Set<string>} every address of this machine, loopback included */
+const own = new Set();
+/** @type {Map<string, string>} an address of an interface that is no loopback → that interface */
+const outward = new Map();
+for (const [name, list] of Object.entries(require("node:os").networkInterfaces())) {
+  for (const i of list ?? []) {
+    own.add(String(canonical(i.address)));
+    if (!i.internal) {
+      outward.set(String(canonical(i.address)), name);
+    }
+  }
+}
+// the interface a datagram leaves through: the one its multicast interface names (an IPv6 zone or an own address),
+// else the one of the address the socket is bound to; a wildcard socket without one names none
+const leftThrough = socket => {
+  const egress = egressOf.get(socket);
+  if (typeof egress === "string") {
+    const zone = /%(.+)$/.exec(egress)?.[1];
+    return zone === undefined ? outward.get(String(canonical(egress))) : [...outward.values()].find(n => n === zone);
+  }
+  try {
+    return outward.get(String(canonical(socket.address().address)));
+  } catch {
+    return undefined;
+  }
+};
+// the A (type 1) and AAAA (type 28) records of a DNS message — the mDNS answer, authority and additional sections; a
+// name is skipped label by label (a pointer ends it), at most DNS_RECORDS_MAX records and DNS_HOPS_MAX labels each
+const DNS_RECORDS_MAX = 64;
+const DNS_HOPS_MAX = 128;
+const skipName = (buf, at) => {
+  let pos = at;
+  for (let hop = 0; hop < DNS_HOPS_MAX && pos < buf.length; hop++) {
+    const len = buf[pos];
+    if (len === 0) {
+      return pos + 1;
+    }
+    if (len >= 0xc0) {
+      return pos + 2;
+    }
+    pos += len + 1;
+  }
+  return buf.length + 1;
+};
+const dnsAddresses = buf => {
+  const out = [];
+  if (buf.length < 12) {
+    return out;
+  }
+  let pos = 12;
+  for (let q = 0; q < Math.min(buf.readUInt16BE(4), DNS_RECORDS_MAX); q++) {
+    pos = skipName(buf, pos) + 4;
+  }
+  const records = Math.min(buf.readUInt16BE(6) + buf.readUInt16BE(8) + buf.readUInt16BE(10), DNS_RECORDS_MAX);
+  for (let r = 0; r < records; r++) {
+    pos = skipName(buf, pos);
+    if (pos + 10 > buf.length || pos + 10 + buf.readUInt16BE(pos + 8) > buf.length) {
+      break;
+    }
+    const type = buf.readUInt16BE(pos);
+    const len = buf.readUInt16BE(pos + 8);
+    const data = buf.subarray(pos + 10, pos + 10 + len);
+    if (type === 1 && len === 4) {
+      out.push([...data].join("."));
+    } else if (type === 28 && len === 16) {
+      out.push(canonical(Array.from({ length: 8 }, (_, k) => data.readUInt16BE(2 * k).toString(16)).join(":")));
+    }
+    pos += 10 + len;
+  }
+  return out;
+};
+// Round 180 (R180-10): what an announcement may name is the fleet master's answer (src/lib/network-address.ts,
+// `announceableNets` over `localNets`) in the process that announces — the module as the adapter loaded it, found in
+// node's module cache inside the adapter's own tree; a process that names addresses of this machine without having
+// loaded it gets null, which D17 judges. Asked here, in the adapter's process: a suite that loaded the adapter's build
+// itself would load a module of the adapter into the test process for every adapter, the ones without the master included.
+// The adapter's own tree is its folder (`root`, where the harness starts it — itself inside the test installation's
+// node_modules), never a node_modules inside it: a dependency's copy and a module beside the adapter are no fleet master.
+const inOwnTree = file => {
+  const rel = path.relative(root, file).split(path.sep);
+  return rel[0] !== ".." && !rel.includes("node_modules");
+};
+const masterAnswer = () => {
+  for (const mod of Object.values(require.cache)) {
+    const exp = mod?.exports;
+    if (
+      mod &&
+      inOwnTree(mod.filename) &&
+      typeof exp?.announceableNets === "function" &&
+      typeof exp.localNets === "function"
+    ) {
+      try {
+        return exp.announceableNets(exp.localNets()).map(n => [canonical(n.address), n.iface]);
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+};
 const advertised = new Set();
-const noteAdvert = (via, chunk) => {
-  let text;
+const noteAdvert = (via, chunk, from, dns) => {
+  let raw;
   if (typeof chunk === "string") {
-    text = chunk;
+    raw = Buffer.from(chunk, "latin1");
   } else if (Buffer.isBuffer(chunk) || chunk instanceof Uint8Array) {
-    text = Buffer.from(chunk).subarray(0, 65536).toString("latin1");
+    raw = Buffer.from(chunk);
   } else if (Array.isArray(chunk)) {
-    text = chunk.map(c => (typeof c === "string" ? c : Buffer.from(c).toString("latin1"))).join("");
+    raw = Buffer.concat(chunk.map(c => (typeof c === "string" ? Buffer.from(c, "latin1") : Buffer.from(c))));
   } else {
     return;
   }
-  for (const m of text.matchAll(/(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?![\d.])/g)) {
-    const key = `${via} ${m[1]}`;
-    if (ownAddresses.has(m[1]) && !advertised.has(key)) {
+  raw = raw.subarray(0, 65536);
+  const text = raw.toString("latin1");
+  const named = [
+    ...[...text.matchAll(/(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?![\d.])/g)].map(m => m[1]),
+    ...[...text.matchAll(/\[([0-9A-Fa-f:.]{2,45})(?:%[^\]]{0,32})?\]/g)].map(m => canonical(m[1])),
+    ...(dns ? dnsAddresses(raw) : []),
+  ];
+  for (const address of named) {
+    const key = `${via} ${address} ${from}`;
+    if (own.has(String(address)) && !advertised.has(key)) {
       advertised.add(key);
-      record({ kind: "advertise", via, address: m[1] });
+      record({ kind: "advertise", via, address, from, announceable: masterAnswer() });
     }
   }
 };
@@ -1002,8 +1295,14 @@ function cutSend(...args) {
   }
   if (at !== -1 && bound) {
     count("udp", target.host, target.port, hookSockets.get(this));
+    const from = this.address().port;
+    if (sentFrom.get(from) !== 0) {
+      sentFrom.set(from, 0);
+      this.once("close", () => sentFrom.set(from, Date.now()));
+    }
   }
-  noteAdvert("udp", args[0]);
+  // an mDNS datagram (to port 5353, the group's port) carries its addresses as records
+  noteAdvert("udp", args[0], leftThrough(this), target.port === 5353);
   if (at !== -1 && !sentTo.has(key)) {
     sentTo.add(key);
     record({ kind: "send", id: idOf(this), host: target.host, port: target.port });
@@ -1017,6 +1316,10 @@ function cutSend(...args) {
   }
 }
 dgram.Socket.prototype.send = cutSend;
+// Round 173 (a responder without a counterpart, measured on a Mac in a LAN with searching devices): two datagrams are
+// no counterpart of the run. One whose source is no address of this machine comes from the real network around the
+// test — the probe keeps it out of every start (`fromThisMachine`), and it is no answer here. One from this machine and
+// a port this process sent from is the adapter's own datagram come back — it arrives and is never an answer.
 const emit = /** @type {Native} */ (dgram.Socket.prototype.emit);
 /** @this {dgram.Socket} */
 function cutEmit(event, ...args) {
@@ -1027,7 +1330,13 @@ function cutEmit(event, ...args) {
   if (event === "message" && args[1] && typeof args[1].address === "string" && hung(args[1].address, args[1].port)) {
     return false;
   }
-  if (event === "message" && args[1] && typeof args[1].address === "string") {
+  if (
+    event === "message" &&
+    args[1] &&
+    typeof args[1].address === "string" &&
+    fromThisMachine(args[1].address) &&
+    !ownPort(args[1].port)
+  ) {
     let local = 0;
     try {
       local = this.address().port;

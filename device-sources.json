@@ -26,7 +26,6 @@
     }
   ],
   "excluded": {
-    "FM": "no model: the openHAB receiver binding names its tuner presets FM-1 to FM-3 (measured 2026-10-22)",
-    "WCX": "no model family: the openHAB MusicCast binding writes WCX-50 for the WXC-50 streaming preamplifier, which ynca-python lists correctly; Yamaha has no WCX line (measured 2026-10-22)"
+    "FM": "no model: the openHAB receiver binding names its tuner presets FM-1 to FM-3 — openhab/openhab-addons@d07447bb5d1628fe82206e2a7e0e8c1e3a4b8e43 bundles/org.openhab.binding.yamahareceiver/README.md:226"
   }
 }

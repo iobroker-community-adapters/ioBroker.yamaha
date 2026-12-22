@@ -777,5 +777,11 @@
   "queueTracks": "Play queue tracks",
   "descQueueTracks": "The tracks of the network player's play queue, one slot per track as the player shows them.",
   "tabMain": "Configuration",
-  "tabExpert": "Expert"
+  "tabExpert": "Expert",
+  "removalHeader": "Deleting datapoints",
+  "removalInfo": "When the adapter no longer provides a datapoint, it deletes it. These two options decide what happens to a datapoint you record (history, sql, influxdb). The log counts the datapoints kept.",
+  "deleteRecordedStates": "Delete datapoints with recording",
+  "deleteRecordedStatesHelp": "Off: a datapoint with recording stays and is counted in the log — check it manually",
+  "deleteRecordedHistory": "Delete the recorded data too",
+  "deleteRecordedHistoryHelp": "Each recording instance deletes the data of the datapoint first"
 }

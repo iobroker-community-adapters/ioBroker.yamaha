@@ -777,5 +777,11 @@
   "queueTracks": "Brani della coda",
   "descQueueTracks": "I brani della coda del lettore di rete, una posizione per brano come li mostra il lettore.",
   "tabMain": "Configurazione",
-  "tabExpert": "Esperto"
+  "tabExpert": "Esperto",
+  "removalHeader": "Eliminazione dei punti dati",
+  "removalInfo": "Quando l'adattatore non fornisce più un punto dati, lo elimina. Queste due opzioni decidono cosa succede a un punto dati che registri (history, sql, influxdb). Il log conta i punti dati mantenuti.",
+  "deleteRecordedStates": "Elimina i punti dati con registrazione",
+  "deleteRecordedStatesHelp": "Disattivato: un punto dati con registrazione resta ed è contato nel log — controllalo manualmente",
+  "deleteRecordedHistory": "Elimina anche i dati registrati",
+  "deleteRecordedHistoryHelp": "Ogni istanza di registrazione elimina prima i dati del punto dati"
 }

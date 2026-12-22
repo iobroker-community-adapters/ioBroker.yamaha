@@ -1,7 +1,6 @@
 import * as utils from "@iobroker/adapter-core";
 import { join } from "node:path";
 import type { ClientRequest } from "node:http";
-import { networkInterfaces } from "node:os";
 import { attemptDevice } from "./lib/attempt-device";
 import { isIPv4, resolveIPv4, searchInterfaces } from "./lib/network-interfaces";
 import { chosenAddress } from "./lib/network-address";
@@ -38,10 +37,11 @@ import {
 } from "./lib/pure-helpers";
 import { ID_SCHEME, modelId, RESERVED_DEVICE_IDS, serialId } from "./lib/device-id";
 import { TRANSPORT_LABELS } from "./lib/ready-line";
-import { copyDeviceTree, movedId, type DeviceMoveDeps } from "./lib/lifecycle/device-move";
-import { moveAllWithEnums } from "./lib/enum-carry";
+import { nextIdOf, settledDevice } from "./lib/lifecycle/device-move";
+import { moveDatapoints, resumeMoves, type DatapointMoveAdapter } from "./lib/datapoint-move";
+import { failStart } from "./lib/start-failure";
 import { StateMirror } from "./lib/lifecycle/write-mirror";
-import { coveredBy, KnownObjects, mergedWith } from "./lib/known-objects";
+import { coveredBy, KnownObjects, mergedWith, type KnownObjectsAdapter } from "./lib/known-objects";
 import { NetworkSearch } from "./lib/network-search";
 import { errText } from "./lib/err-text";
 import { readDataFile, writeDataFile } from "./lib/data-file";
@@ -229,6 +229,72 @@ interface PendingDevicePatch {
 }
 
 /**
+ * The adapter as the object store and the fleet's removal need it. Settings and log are read when they are asked for:
+ * js-controller gives the adapter its log only after the constructor.
+ *
+ * @param adapter the adapter
+ * @param startListing the listing the start already read — the tree is read ONCE, `snapshotExistingDatapoints` hands it in
+ * @returns the calls of the store
+ */
+function objectStore(
+  adapter: utils.AdapterInstance,
+  startListing: () => AdapterObjects | undefined,
+): KnownObjectsAdapter {
+  return {
+    namespace: adapter.namespace,
+    get config() {
+      return adapter.config;
+    },
+    get log() {
+      return adapter.log;
+    },
+    extendObject: (id, obj) => adapter.extendObject(id, obj),
+    setForeignObject: (id, obj) => adapter.setForeignObject(id, obj),
+    delObjectAsync: (id, options) => adapter.delObjectAsync(id, options),
+    sendToAsync: (instance, command, message, options) =>
+      adapter.sendToAsync(instance, command, message as ioBroker.MessagePayload, options),
+    setTimeout: (callback, ms) => adapter.setTimeout(callback, ms),
+    clearTimeout: timer => adapter.clearTimeout(timer),
+    getObjectListAsync: async params => {
+      const listing = startListing();
+      return listing
+        ? { rows: Object.entries(listing).map(([id, value]) => ({ id, value })) }
+        : adapter.getObjectListAsync(params);
+    },
+  };
+}
+
+/**
+ * The adapter as the fleet's move needs it.
+ *
+ * @param adapter the adapter
+ * @returns the calls of a move
+ */
+function moveStore(adapter: utils.AdapterInstance): DatapointMoveAdapter {
+  return {
+    namespace: adapter.namespace,
+    get log() {
+      return adapter.log;
+    },
+    getObjectListAsync: params => adapter.getObjectListAsync(params),
+    getForeignObjectAsync: id => adapter.getForeignObjectAsync(id),
+    getForeignObjectsAsync: (pattern: string, type: "enum" | "state") => adapter.getForeignObjectsAsync(pattern, type),
+    setForeignObject: (id, obj) => {
+      // Versions 3.0.0 to 3.4.0 kept the journal of a move without the namespace: taken as it stands it would put the
+      // device outside this instance and delete it here. Refused, the old tree stays and the id is decided afresh.
+      if (![`${adapter.namespace}.`, "enum.", "alias."].some(prefix => id.startsWith(prefix))) {
+        return Promise.reject(new Error(`${id} is no id of this instance`));
+      }
+      return adapter.setForeignObject(id, obj as unknown as ioBroker.SettableObject);
+    },
+    extendForeignObjectAsync: (id, part) => adapter.extendForeignObjectAsync(id, part),
+    getStateAsync: id => adapter.getStateAsync(id),
+    setState: (id, state) => adapter.setState(id, state as ioBroker.SettableState),
+    delForeignObjectAsync: id => adapter.delForeignObjectAsync(id),
+  };
+}
+
+/**
  * ioBroker.yamaha — controls Yamaha AV receivers and MusicCast devices.
  *
  * Each configured device is driven by a supervisor that keeps a multi-transport
@@ -411,19 +477,9 @@ class Yamaha extends utils.Adapter {
    * The adapter's own object tree, read once at start (fleet master `known-objects.ts`): every object write
    * goes through it and reaches the database only when it changes something.
    */
-  private readonly known = new KnownObjects({
-    namespace: this.namespace,
-    extendObject: (id, obj) => this.extendObject(id, obj),
-    setForeignObject: (id, obj) => this.setForeignObject(id, obj),
-    delObjectAsync: (id, options) => this.delObjectAsync(id, options),
-    // The tree is read ONCE at start: `snapshotExistingDatapoints` hands the listing it read in here.
-    getObjectListAsync: async params =>
-      this.startListing
-        ? {
-            rows: Object.entries(this.startListing).map(([id, value]) => ({ id, value })),
-          }
-        : this.getObjectListAsync(params),
-  });
+  private readonly known = new KnownObjects(objectStore(this, () => this.startListing));
+  /** The calls a device's move to a new id makes. */
+  private readonly mover = moveStore(this);
   /** The start-up listing while the object store loads from it (see {@link known}). */
   private startListing: AdapterObjects | undefined;
   /** Whether {@link known} holds the start-up read of the tree — then a device object is read from there, never again. */
@@ -783,7 +839,7 @@ class Yamaha extends utils.Adapter {
         void this.deviceListChanged();
       }
     } catch (e) {
-      this.log.error(`onReady failed: ${errText(e)}`);
+      await failStart(this, e, { stopping: this.unloading, cleanup: () => this.shutdown() });
     }
   }
 
@@ -1031,7 +1087,7 @@ class Yamaha extends utils.Adapter {
    */
   private async startSsdpListener(): Promise<void> {
     const listener = new SsdpListener({
-      interfaces: searchInterfaces(sourceAddress(), networkInterfaces()),
+      interfaces: searchInterfaces(sourceAddress()),
       log: this.log,
       onAlive: (notify, address) => this.onSsdpAlive(notify, address),
     });
@@ -2993,32 +3049,6 @@ class Yamaha extends utils.Adapter {
   }
 
   /**
-   * The object and state calls a tree move needs, over this adapter.
-   *
-   * @returns the move's dependencies
-   */
-  private moveDeps(): DeviceMoveDeps {
-    return {
-      namespace: this.namespace,
-      objects: () => this.getAdapterObjectsAsync(),
-      states: pattern => this.getForeignStatesAsync(pattern),
-      setObject: async (id, obj) => {
-        await this.setForeignObject(id, obj);
-      },
-      extendObject: async (id, patch) => {
-        await this.extendForeignObjectAsync(id, patch);
-      },
-      setState: async (id, state) => {
-        await this.setForeignStateAsync(id, state);
-      },
-      aliases: () => this.getForeignObjectsAsync("alias.*", "state"),
-      setForeignObject: async (id, obj) => {
-        await this.setForeignObject(id, obj);
-      },
-    };
-  }
-
-  /**
    * The one-time move of 3.0.0: every device an earlier version created under a name-derived id
    * (`B_ro` for "Büro", `Yamaha_RX-V685` for a factory name — and a second device of the same
    * name was skipped) moves to its model and the last four characters of its serial
@@ -3027,15 +3057,13 @@ class Yamaha extends utils.Adapter {
    *
    * Three kinds of device: one whose model and serial the stored tree knows moves right here; one
    * whose model or serial the tree does not know yet (switched off since the update, or never asked
-   * before 2.13.0 kept the model) is decided at its first contact ({@link checkIdDecision} writes the
-   * journal) and moves at the next start; one whose journal says a move is due is moved here.
+   * before 2.13.0 kept the model) is decided at its first contact ({@link checkIdDecision} writes
+   * `native.nextId`) and moves at the next start; one whose decision says a move is due is moved here.
    *
-   * The order keeps every step repeatable and loses nothing when the process ends between two of
-   * them (audit 2026-09-29, A23): the journal (`native.movingTo` at the OLD device object) first, then
-   * the copy — the device object carries the device's place in the list (`native.entered`/`native.found`) along —,
-   * then every object BELOW the old device goes with its room and function assignments carried in one pass
-   * (`moveAllWithEnums` — a recursive delete would take the device object and its journal first), and last the old
-   * device object with its journal. Until then the device list reads the device under one id only (`deviceListsOf`).
+   * The move itself is the fleet's (`moveDatapoints`): journal, copy, values, then the delete with rooms, functions and
+   * aliases carried; a move an earlier start left unfinished runs again, by its decision or by its journal (`resumeMoves`). The device object carries the
+   * device's place in the list (`native.entered`/`native.found`) along, and until its copy is settled
+   * ({@link finishMove}) the device list reads the device under its old id only (`deviceListsOf`).
    *
    * @returns the object listing it read when nothing moved (the datapoint snapshot reuses it)
    */
@@ -3059,23 +3087,15 @@ class Yamaha extends utils.Adapter {
         }
       }
       const taken = new Set([...devices.keys(), ...known]);
-      const moves: Array<{ from: string; to: string; journaled?: true }> = [];
+      const moves: Array<{ from: string; to: string }> = [];
       const candidates: Array<{ id: string; model?: string; identity?: DeviceIdentity }> = [];
-      // Journals first, by id: two journals naming the same target (two devices of one model without a
-      // serial decided in the same run — audit 2026-09-29, A24) must not both move there; the second
-      // is counted on instead of copying nothing and deleting its own tree.
-      const claimed = new Set<string>();
       for (const [id, obj] of [...devices].sort(([a], [b]) => a.localeCompare(b))) {
         const native = (obj.native ?? {}) as Record<string, unknown>;
-        const journal = native.movingTo;
-        if (typeof journal === "string" && /^[A-Za-z0-9\-_]+$/.test(journal) && journal !== id) {
-          const target = claimed.has(journal) ? modelId(journal, new Set([...taken, ...claimed])) : journal;
-          if (!target) {
-            continue;
-          }
-          claimed.add(target);
-          taken.add(target);
-          moves.push({ from: id, to: target, ...(target === journal ? { journaled: true as const } : {}) });
+        // Decided at its first contact (decideId, one decision at a time — no two devices hold the same one).
+        const next = nextIdOf(native);
+        if (next && next !== id) {
+          taken.add(next);
+          moves.push({ from: id, to: next });
           continue;
         }
         // Only a device this instance runs: a tree the cleanup is about to delete is not moved first.
@@ -3113,41 +3133,33 @@ class Yamaha extends utils.Adapter {
         taken.add(target);
         moves.push({ from: id, to: target });
       }
-      if (moves.length === 0) {
-        // Nothing moved: the tree is still what was read — the datapoint snapshot takes this listing.
-        return { listing };
-      }
-      const done: Array<{ from: string; to: string }> = [];
-      for (const move of moves) {
+      for (const { from, to } of moves) {
         try {
-          // A resumed move keeps the journal it already carries — writing it again changes nothing.
-          if (!move.journaled) {
-            await this.extendObject(move.from, { native: { movingTo: move.to } });
+          if (nextIdOf(devices.get(from)?.native) !== to) {
+            await this.extendObject(from, { native: { nextId: to } });
           }
-          const report = await copyDeviceTree(this.moveDeps(), move.from, move.to);
-          // The profile travels with the tree (the old id's entry goes with the old device object).
-          this.handOnProfile(move.from, move.to);
-          report.enums = await this.moveBelow(move.from, move.to);
-          done.push(move);
-          if (!report.resumed) {
-            const { datapoints, enums, aliases, history } = report;
-            const carried = [
-              ...(enums > 0 ? [`${enums} room/function entr${enums === 1 ? "y" : "ies"}`] : []),
-              ...(aliases > 0 ? [`${aliases} alias(es)`] : []),
-            ];
-            this.log.info(
-              `${move.from}: device id is now ${move.to} — moved ${datapoints} datapoint(s)` +
-                `${carried.length > 0 ? ` with ${carried.join(", ")}` : ""}` +
-                `${history > 0 ? `; ${history} recording(s) keep their history` : ""}`,
-            );
-          }
+          const { objects, enums, series } = await moveDatapoints(
+            this.mover,
+            `${prefix}${from}`,
+            `${prefix}${to}`,
+            errText,
+            ids => this.finishMove(ids),
+          );
+          this.log.info(
+            `${from}: device id is now ${to} — moved ${objects} object(s)` +
+              `${enums > 0 ? ` with ${enums} room/function entr${enums === 1 ? "y" : "ies"}` : ""}` +
+              `${series > 0 ? `; ${series} recording(s) keep their history` : ""}`,
+          );
         } catch (e) {
           // The journal stays: the next start tries again, and this run keeps the device where it was.
-          this.log.warn(`${move.from}: could not move to ${move.to} (${errText(e)}) — tried again on the next start`);
+          this.log.warn(`${from}: could not move to ${to} (${errText(e)}) — tried again on the next start`);
         }
       }
-      for (const { from } of done) {
-        await this.deleteObject(from);
+      // Whatever an earlier start left unfinished and no decision above took up again.
+      const resumed = await resumeMoves(this.mover, errText, ids => this.finishMove(ids));
+      if (moves.length === 0 && resumed.size === 0) {
+        // Nothing moved: the tree is still what was read — the datapoint snapshot takes this listing.
+        return { listing };
       }
       return {};
     } catch (e) {
@@ -3157,36 +3169,29 @@ class Yamaha extends utils.Adapter {
   }
 
   /**
-   * Delete every object BELOW a moved device's old id and carry the room and function assignments of
-   * the whole old tree — the device object's own included — to the new ids, in one pass through the
-   * fleet helper: the enums are read once, the objects deleted, every affected enum written once. The
-   * old device object itself is not deleted here: it carries the journal (a recursive delete removes
-   * the root first, js-controller 7.2.2 `_delForeignObject`); its own room entry is carried all the same.
+   * The delete of a device's move, called by the fleet's move once every object and value stands under the new id: first
+   * the new device object is settled ({@link settledDevice} — from here on the device list reads the new id) and the
+   * profile handed on, then the old ids go, the deepest first and the device object with its journal last.
    *
-   * @param from the old device id
-   * @param to the new device id
-   * @returns how many room/function entries now list a moved object
+   * @param ids the old full ids, the device object last
    */
-  private async moveBelow(from: string, to: string): Promise<number> {
-    const fromFull = `${this.namespace}.${from}`;
-    const toFull = `${this.namespace}.${to}`;
-    const below = Object.keys(await this.getAdapterObjectsAsync())
-      .filter(id => id.startsWith(`${fromFull}.`))
-      .sort((a, b) => b.length - a.length); // deepest first — a channel goes after its states
-    const carried = await moveAllWithEnums(
-      this,
-      id => {
-        const next = movedId(id, fromFull, toFull);
-        return next ? [next] : [];
-      },
-      async () => {
-        for (const id of below) {
-          await this.delForeignObjectAsync(id);
-        }
-      },
-      errText,
-    );
-    return carried.reduce((sum, entry) => sum + entry.newIds.length, 0);
+  private async finishMove(ids: readonly string[]): Promise<void> {
+    const from = stripNamespace(ids[ids.length - 1], this.namespace);
+    for (const obj of await this.getDevicesAsync()) {
+      const to = stripNamespace(obj._id, this.namespace);
+      const settled = to === from ? undefined : settledDevice(obj, from, to);
+      if (settled) {
+        await this.setForeignObject(obj._id, settled);
+        this.handOnProfile(from, to);
+        break;
+      }
+    }
+    for (const id of ids) {
+      this.stateMirror.deleted(stripNamespace(id, this.namespace), false);
+      await this.known.deleteMoved(id);
+    }
+    // What the adapter learned about the device under its old id goes with it.
+    this.handOnProfile(from);
   }
 
   /**
@@ -3196,7 +3201,7 @@ class Yamaha extends utils.Adapter {
    * With model and serial known the id is `serialId` (`wx-030-2b3c`); a device that tells its model
    * but no serial after a whole connect — a YNCA receiver whose XML server does not answer — is
    * known by its model alone (`modelId`, `rx-v473`). When that differs from the current id the
-   * journal is written at the device object, and the move runs at the next start of the instance,
+   * decision (`native.nextId`) is written at the device object, and the move runs at the next start of the instance,
    * before any device connects (`migrateDeviceIds`). The adapter never restarts itself for it: a
    * move that fails at the start would otherwise restart the instance on every connect.
    *
@@ -3229,11 +3234,11 @@ class Yamaha extends utils.Adapter {
       this.idChecked.add(deviceId);
       const identity = mergeIdentity(record.identity, this.profiles.get(deviceId)?.identity());
       // Every device id in use — the running ones, every device object (an idle one included), and every
-      // id another device's journal already claims for its move at the next start.
+      // id another device's decision already claims for its move at the next start.
       const objects = await this.getForeignObjectsAsync(`${this.namespace}.*`, "device");
       const claimed = Object.values(objects)
-        .map(obj => (obj?.native as { movingTo?: unknown } | undefined)?.movingTo)
-        .filter((target): target is string => typeof target === "string");
+        .map(obj => nextIdOf(obj?.native))
+        .filter(target => target !== undefined);
       const others = new Set(
         [
           ...this.deviceRecords.keys(),
@@ -3253,8 +3258,8 @@ class Yamaha extends utils.Adapter {
         );
         return;
       }
-      // At once, not coalesced: the next decision counts the journals it reads as claimed ids.
-      await this.writeDeviceObject(deviceId, { native: { movingTo: target } });
+      // At once, not coalesced: the next decision counts the ones it reads as claimed ids.
+      await this.writeDeviceObject(deviceId, { native: { nextId: target } });
       this.log.info(`${deviceId}: the device told who it is — its objects move to ${target} at the next start`);
     } catch (e) {
       this.log.debug(`${deviceId}: deciding its device id failed (${errText(e)}) — tried again on the next start`);
@@ -3471,74 +3476,72 @@ class Yamaha extends utils.Adapter {
   }
 
   /**
-   * Short teardown: close what runs, write the final markers, and call `callback()` AFTER those
-   * writes — reporting "done" first loses them, the host tears the process down once told
-   * (CLAUDE_CODING.md; the old head line here said the opposite — audit 2026-09-29, E5).
+   * Short teardown; `callback()` comes AFTER the final writes — reporting "done" first loses them, the host tears the
+   * process down once told (CLAUDE_CODING.md; audit 2026-09-29, E5).
    *
    * @param callback function to invoke once teardown is complete
    */
   private onUnload(callback: () => void): void {
-    try {
-      this.unloading = true;
-      // A report still running ends here instead of working through the stop until the host kills the process after
-      // stopTimeout (round 165, govee 2026-10-31).
-      this.diagnostics.stop();
-      // A call still waiting for its place fails now instead of on a timer the stop clears.
-      this.releaseHostHold?.();
-      this.clearTimeout(this.balanceTimer);
-      this.clearTimeout(this.rediscoverTimer);
-      // A search in flight is ended here: js-controller clears the adapter's timers on stop, so
-      // its own settle timer never fires — in compact mode its sockets stayed bound and its promise
-      // open until the host process restarted (audit 2026-09-29, E4). Open description fetches go
-      // with it.
-      for (const finish of [...this.searchesInFlight]) {
-        finish();
-      }
-      for (const request of [...this.fetchesInFlight]) {
-        request.destroy();
-      }
-      this.ssdpListener?.close();
-      this.ssdpListener = undefined;
-      this.pushReceiver?.close();
-      for (const supervisor of this.supervisorById.values()) {
-        supervisor.close();
-      }
-      // A stopped adapter talks to nothing, so no device may keep claiming to be connected —
-      // that state paints the symbol on the device object (statusStates.onlineId), and the
-      // instance-wide info.connection alone would leave every device green. The protocol
-      // flags and the overview go with them; devicesTotal stays, how many devices there are
-      // did not change.
-      //
-      // The callback goes LAST, after the writes: reporting "done" straight away loses them,
-      // the host tears the process down as soon as it is told.
-      // Through the mirror: a marker that already says so is not written again (audit 2026-09-29, E3).
-      const writes: Promise<unknown>[] = [this.writeStateNow("info.connection", false)];
-      for (const deviceId of this.deviceConnected.keys()) {
-        this.deviceConnected.set(deviceId, false);
-        writes.push(this.writeStateNow(`${deviceId}.info.connection`, false));
-        // The protocol flags on the card go down with the connection — a stopped adapter
-        // is connected over no protocol.
-        for (const proto of TRANSPORT_IDS) {
-          writes.push(this.writeStateNow(`${deviceId}.info.transports.${proto}`, false));
-        }
-      }
-      writes.push(this.writeStateNow("info.devicesOnline", 0));
-      writes.push(this.writeStateNow("info.devicesAllOnline", false));
-      // A device patch still inside its coalescing window is written now — a timer on a stopped
-      // adapter never fires, and the memory is what the next start rests on.
-      for (const deviceId of [...this.pendingDevicePatches.keys()]) {
-        writes.push(this.flushDevicePatch(deviceId));
-      }
-      void Promise.all(writes)
-        .catch(() => {
-          /* states DB already going down — nothing left to report to */
-        })
-        .finally(callback);
-      return;
-    } catch {
-      // fall through
+    // A report still running ends here instead of working through the stop until the host kills the process after
+    // stopTimeout (round 165, govee 2026-10-31).
+    this.diagnostics.stop();
+    void this.shutdown()
+      .catch(() => {
+        /* states DB already going down — nothing left to report to */
+      })
+      .finally(callback);
+  }
+
+  /** Close what runs and write the final markers — the way of the stop and of a start that failed (`failStart`). */
+  private async shutdown(): Promise<void> {
+    this.unloading = true;
+    // A call still waiting for its place fails now instead of on a timer the stop clears.
+    this.releaseHostHold?.();
+    this.clearTimeout(this.balanceTimer);
+    this.clearTimeout(this.rediscoverTimer);
+    // A search in flight is ended here: js-controller clears the adapter's timers on stop, so
+    // its own settle timer never fires — in compact mode its sockets stayed bound and its promise
+    // open until the host process restarted (audit 2026-09-29, E4). Open description fetches go
+    // with it.
+    for (const finish of [...this.searchesInFlight]) {
+      finish();
     }
-    callback();
+    for (const request of [...this.fetchesInFlight]) {
+      request.destroy();
+    }
+    this.ssdpListener?.close();
+    this.ssdpListener = undefined;
+    this.pushReceiver?.close();
+    for (const supervisor of this.supervisorById.values()) {
+      supervisor.close();
+    }
+    // A stopped adapter talks to nothing, so no device may keep claiming to be connected —
+    // that state paints the symbol on the device object (statusStates.onlineId), and the
+    // instance-wide info.connection alone would leave every device green. The protocol
+    // flags and the overview go with them; devicesTotal stays, how many devices there are
+    // did not change.
+    //
+    // The callback goes LAST, after the writes: reporting "done" straight away loses them,
+    // the host tears the process down as soon as it is told.
+    // Through the mirror: a marker that already says so is not written again (audit 2026-09-29, E3).
+    const writes: Promise<unknown>[] = [this.writeStateNow("info.connection", false)];
+    for (const deviceId of this.deviceConnected.keys()) {
+      this.deviceConnected.set(deviceId, false);
+      writes.push(this.writeStateNow(`${deviceId}.info.connection`, false));
+      // The protocol flags on the card go down with the connection — a stopped adapter
+      // is connected over no protocol.
+      for (const proto of TRANSPORT_IDS) {
+        writes.push(this.writeStateNow(`${deviceId}.info.transports.${proto}`, false));
+      }
+    }
+    writes.push(this.writeStateNow("info.devicesOnline", 0));
+    writes.push(this.writeStateNow("info.devicesAllOnline", false));
+    // A device patch still inside its coalescing window is written now — a timer on a stopped
+    // adapter never fires, and the memory is what the next start rests on.
+    for (const deviceId of [...this.pendingDevicePatches.keys()]) {
+      writes.push(this.flushDevicePatch(deviceId));
+    }
+    await Promise.all(writes);
   }
 
   /**

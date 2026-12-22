@@ -209,7 +209,8 @@ const wire = vi.hoisted(() => ({
   http: [] as Array<Record<string, unknown>>,
   udp: 0,
 }));
-vi.mock("node:net", () => ({
+vi.mock("node:net", async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   connect: (options: Record<string, unknown>) => {
     wire.tcp.push(options);
     const handlers: Record<string, Array<(...a: unknown[]) => void>> = {};

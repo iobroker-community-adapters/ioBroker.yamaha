@@ -9,6 +9,7 @@ import {
   type JsonFormSchema,
 } from "@iobroker/dm-utils";
 import { tName } from "./lib/i18n";
+import { deviceManagerLog } from "./lib/dm-log";
 import { iconForModel, volumeIndicatorIcon } from "./lib/device-type";
 import { type DeviceStores, rememberedDevices } from "./lib/device-stores";
 import { deviceListsOf, type DeviceLists } from "./lib/device-list";
@@ -61,6 +62,15 @@ export interface DeviceOwner {
  * for a test double only (review 2026-10-05, G).
  */
 export class YamahaDeviceManagement extends DeviceManagement<AdapterInstance & DeviceOwner> {
+  /**
+   * The adapter's log without the content of the admin's messages (fleet master `dm-log.ts`).
+   *
+   * @returns the log dm-utils writes to
+   */
+  protected override get log(): ioBroker.Logger {
+    return deviceManagerLog(this.adapter.log);
+  }
+
   /**
    * The adapter's store owner (see {@link DeviceOwner.stores}).
    *

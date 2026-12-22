@@ -1,6 +1,7 @@
 import { identityFrom, storedIdentity, type StoredIdentity } from "./device-identity";
 import { ID_SCHEME, RESERVED_DEVICE_IDS } from "./device-id";
 import type { DeviceServices } from "./discovery";
+import { nextIdOf } from "./lifecycle/device-move";
 import type { DeviceRow } from "./pure-helpers";
 import type { DeviceRecord } from "./types";
 
@@ -54,7 +55,7 @@ interface ListedObject {
 }
 
 /**
- * Read the device list off the device objects. A device in the middle of an id move (`native.movingTo`, see
+ * Read the device list off the device objects. A device in the middle of an id move (`native.nextId`, see
  * `migrateDeviceIds`) is listed once: under its new id when the copy there is whole (the mark `native.idScheme`), under
  * its old id otherwise — a process that ended between the copy and the delete must not run the receiver twice.
  *
@@ -76,8 +77,8 @@ export function deviceListsOf(objects: Iterable<ListedObject | null | undefined>
   }
   const skipped = new Set<string>();
   for (const [id, native] of devices) {
-    const target = native.movingTo;
-    if (typeof target !== "string" || target === id) {
+    const target = nextIdOf(native);
+    if (target === undefined || target === id) {
       continue;
     }
     skipped.add(devices.get(target)?.idScheme === ID_SCHEME ? id : target);

@@ -21,7 +21,7 @@ export function decideSourceAddress(
   nets = localNets(),
 ): { address: string | undefined; missing: string | undefined } {
   const chosen = chosenAddress(setting);
-  const missing = chosen !== undefined && !carriesAddress(chosen, nets) ? chosen : undefined;
+  const missing = chosen !== undefined && !carriesAddress(chosen, "IPv4", nets) ? chosen : undefined;
   current = missing === undefined ? chosen : undefined;
   return { address: current, missing };
 }

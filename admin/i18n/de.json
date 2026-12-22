@@ -777,5 +777,11 @@
   "queueTracks": "Titel der Warteschlange",
   "descQueueTracks": "Die Titel der Warteschlange des Netzwerkspielers, ein Platz je Titel, so wie der Spieler sie anzeigt.",
   "tabMain": "Konfiguration",
-  "tabExpert": "Experte"
+  "tabExpert": "Experte",
+  "removalHeader": "Löschen von Datenpunkten",
+  "removalInfo": "Stellt der Adapter einen Datenpunkt nicht mehr bereit, löscht er ihn. Diese zwei Optionen entscheiden, was mit einem Datenpunkt geschieht, den du aufzeichnest (history, sql, influxdb). Das Log zählt die behaltenen Datenpunkte.",
+  "deleteRecordedStates": "Datenpunkte mit Aufzeichnung löschen",
+  "deleteRecordedStatesHelp": "Aus: ein Datenpunkt mit Aufzeichnung bleibt und wird im Log gezählt — bitte manuell prüfen",
+  "deleteRecordedHistory": "Auch die aufgezeichneten Daten löschen",
+  "deleteRecordedHistoryHelp": "Jede aufzeichnende Instanz löscht zuerst die Daten des Datenpunkts"
 }

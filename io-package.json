@@ -575,7 +575,9 @@
     "group_scene": true,
     "group_sound": true,
     "group_advanced": true,
-    "group_clock": true
+    "group_clock": true,
+    "deleteRecordedStates": true,
+    "deleteRecordedHistory": false
   },
   "objects": [],
   "instanceObjects": [

@@ -371,15 +371,15 @@ das Modell mit `-2`/`-3` (`modelId`); ohne Modell der getippte Name oder die IP 
 **Einmal festgelegt, gespeichert, nie neu abgeleitet:** die Id ist die Objekt-Id des Geräteobjekts, das auch den Platz in
 der Liste trägt (Abschnitt „Geräteliste in den Geräteobjekten“); `rowDeviceId` fällt nur für Zeilen ohne `id` (die
 Übernahme einer Tabelle von vor 3.0.0) auf die 2.x-Formel `sanitizeId` zurück. **Umzug** (`migrateDeviceIds`, VOR allem anderen in `onReady`):
-Journal `native.movingTo` am alten Gerät → `copyDeviceTree` (Objekte samt `custom`, Werte, Alias-Ziele,
-`aliasId` = alte Id für aktive Aufzeichnungen, Gerätobjekt zuletzt mit `native.idScheme = 3`) → alles UNTER dem alten Gerät
-weg über den Flotten-Helfer `moveAllWithEnums` (`enum-carry.ts`, `moveBelow`), der Räume und Funktionen in einem Durchgang
-mitnimmt: erst lesen, dann löschen, dann schreiben — das Löschen schreibt die Enums aus dem Cache zurück und nähme eine
-vorher geschriebene neue Id wieder weg → zuletzt das alte Geräteobjekt samt Journal, im selben Start. Der Platz in der Liste
-(`native.entered`/`native.found`) reist in der Kopie mit (`rewriteMovedObject` setzt `entered.name` auf die neue Id, wo er
-die alte war); bis die Kopie ganz ist, liest `deviceListsOf` das Gerät nur unter der alten Id. Jeder Schritt wiederholbar.
+die entschiedene Id steht als `native.nextId` am alten Geräteobjekt, den Umzug fährt der Flotten-Master `moveDatapoints`
+(`datapoint-move.ts`: Journal, Objekte samt Aufzeichnung, Werte, Räume, Funktionen, Aliase, Löschen — die Wurzel zuletzt). Sein
+Löschen ist `finishMove`: erst wird das neue Geräteobjekt fertig gestellt (`settledDevice`: Platzhalter-Name, Label und
+`entered.name` auf die neue Id, `nextId` weg, `native.idScheme = 3`) und das Profil übergeben, dann gehen die alten Ids. Bis
+dahin liest `deviceListsOf` das Gerät nur unter der alten Id. Ein abgebrochener Umzug läuft über `nextId` oder das Journal
+(`resumeMoves`) erneut. **3.0.0 bis 3.4.0 schrieben das Journal OHNE Namensraum:** `moveStore` lehnt eine Ziel-Id außerhalb der
+Instanz ab (sonst läge das Gerät außerhalb und wäre hier gelöscht), der alte Baum bleibt, die Id wird neu entschieden.
 Was der Start nicht entscheiden kann, entscheidet `checkIdDecision` beim ersten
-Kontakt und schreibt NUR das Journal — der Umzug läuft beim nächsten Start; nie ein eigener Neustart (Wegwerf-Umgebungen
+Kontakt und schreibt NUR `native.nextId` — der Umzug läuft beim nächsten Start; nie ein eigener Neustart (Wegwerf-Umgebungen
 starten nicht neu, ein gescheiterter Umzug hieße Neustart-Schleife). Belege: `.claude/dev-history.md` 2026-09-25.
 
 ## Geräteliste in den Geräteobjekten (krobi 2026-11-05 22:46, Werkbank-Runde 170)

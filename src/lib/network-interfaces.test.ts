@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { NetworkInterfaceInfo } from "node:os";
+import { localNets } from "./network-address";
 import { isIPv4, resolveIPv4, searchInterfaces } from "./network-interfaces";
 
 /**
@@ -13,11 +14,11 @@ const nif = (address: string, family: string, internal: boolean): NetworkInterfa
   ({ address, family, internal }) as NetworkInterfaceInfo;
 
 describe("searchInterfaces", () => {
-  const ifaces = {
+  const ifaces = localNets({
     lo0: [nif("127.0.0.1", "IPv4", true), nif("::1", "IPv6", true)],
     en0: [nif("192.0.2.2", "IPv4", false), nif("fe80::1", "IPv6", false)],
     en1: [nif("192.168.1.5", "IPv4", false)],
-  };
+  });
 
   it("pins to the configured interface when one is set", () => {
     expect(searchInterfaces("192.0.2.2", ifaces)).toEqual(["192.0.2.2"]);
@@ -39,8 +40,8 @@ describe("searchInterfaces", () => {
   });
 
   it("returns empty when no usable interface exists (caller falls back to the default route)", () => {
-    expect(searchInterfaces("", { lo0: [nif("127.0.0.1", "IPv4", true)] })).toEqual([]);
-    expect(searchInterfaces("", {})).toEqual([]);
+    expect(searchInterfaces("", localNets({ lo0: [nif("127.0.0.1", "IPv4", true)] }))).toEqual([]);
+    expect(searchInterfaces("", [])).toEqual([]);
   });
 });
 

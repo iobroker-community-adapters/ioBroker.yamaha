@@ -29,6 +29,10 @@ declare global {
       group_sound: boolean;
       group_advanced: boolean;
       group_clock: boolean;
+      /** Whether a datapoint the user records goes when the adapter no longer provides it (fleet deletion options). */
+      deleteRecordedStates: boolean;
+      /** Whether its recorded data goes with it; asked for only while the first option is on. */
+      deleteRecordedHistory: boolean;
     }
   }
 }

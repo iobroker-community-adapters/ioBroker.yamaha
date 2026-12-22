@@ -86,15 +86,12 @@ describe("deviceListsOf — the device list read off the device objects (3.5.0, 
   test("a device in the middle of an id move is listed once: under its old id until the copy is whole", () => {
     const entry = { entered: { name: "B_ro", ip: "10.0.0.6" } };
     const halfway = deviceListsOf(
-      [device("B_ro", { ...entry, movingTo: "rx-v685-2b3c" }), device("rx-v685-2b3c", { ...entry })],
+      [device("B_ro", { ...entry, nextId: "rx-v685-2b3c" }), device("rx-v685-2b3c", { ...entry })],
       NS,
     );
     expect(halfway.entered.map(row => row.id)).toEqual(["B_ro"]);
     const whole = deviceListsOf(
-      [
-        device("B_ro", { ...entry, movingTo: "rx-v685-2b3c" }),
-        device("rx-v685-2b3c", { ...entry, idScheme: ID_SCHEME }),
-      ],
+      [device("B_ro", { ...entry, nextId: "rx-v685-2b3c" }), device("rx-v685-2b3c", { ...entry, idScheme: ID_SCHEME })],
       NS,
     );
     expect(whole.entered.map(row => row.id)).toEqual(["rx-v685-2b3c"]);
@@ -103,8 +100,8 @@ describe("deviceListsOf — the device list read off the device objects (3.5.0, 
   test("a journal that names its own id, or no text, moves nothing", () => {
     const lists = deviceListsOf(
       [
-        device("a", { entered: { name: "a", ip: "10.0.0.1" }, movingTo: "a" }),
-        device("b", { entered: { name: "b", ip: "10.0.0.2" }, movingTo: 3 }),
+        device("a", { entered: { name: "a", ip: "10.0.0.1" }, nextId: "a" }),
+        device("b", { entered: { name: "b", ip: "10.0.0.2" }, nextId: 3 }),
       ],
       NS,
     );

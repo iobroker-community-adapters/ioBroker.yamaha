@@ -777,5 +777,11 @@
   "queueTracks": "Faixas da fila",
   "descQueueTracks": "As faixas da fila do leitor de rede, uma posição por faixa, como o leitor as mostra.",
   "tabMain": "Configuração",
-  "tabExpert": "Especialista"
+  "tabExpert": "Especialista",
+  "removalHeader": "Eliminar pontos de dados",
+  "removalInfo": "Quando o adaptador deixa de fornecer um ponto de dados, elimina-o. Estas duas opções decidem o que acontece a um ponto de dados que regista (history, sql, influxdb). O log conta os pontos de dados mantidos.",
+  "deleteRecordedStates": "Eliminar pontos de dados com registo",
+  "deleteRecordedStatesHelp": "Desligado: um ponto de dados com registo permanece e é contado no log — verifique-o manualmente",
+  "deleteRecordedHistory": "Eliminar também os dados registados",
+  "deleteRecordedHistoryHelp": "Cada instância de registo elimina primeiro os dados do ponto de dados"
 }

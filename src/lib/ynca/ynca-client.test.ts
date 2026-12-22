@@ -14,7 +14,8 @@ const netMock = vi.hoisted(() => ({
     emit: (ev: string, ...a: unknown[]) => void;
   }>,
 }));
-vi.mock("node:net", () => ({
+vi.mock("node:net", async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   connect: (options: Record<string, unknown>) => {
     const s = {
       options,

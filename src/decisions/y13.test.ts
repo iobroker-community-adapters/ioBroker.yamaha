@@ -30,6 +30,13 @@ vi.mock("@iobroker/adapter-core", () => ({
       return Promise.resolve(object ? structuredClone(object) : null);
     });
     public getForeignStateAsync = vi.fn(() => Promise.resolve(null));
+    public getObjectListAsync = vi.fn((params: { startkey: string; endkey: string }) =>
+      Promise.resolve({
+        rows: [...this.objects]
+          .map(([id, object]) => ({ id: `yamaha.0.${id}`, value: structuredClone(object) }))
+          .filter(({ id }) => id >= params.startkey && id <= params.endkey),
+      }),
+    );
     public delObjectAsync = vi.fn((id: string, options?: { recursive?: boolean }) => {
       const key = id.replace("yamaha.0.", "");
       for (const existing of [...this.objects.keys()]) {

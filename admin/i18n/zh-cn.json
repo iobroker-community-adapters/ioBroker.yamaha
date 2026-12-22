@@ -777,5 +777,11 @@
   "queueTracks": "播放队列曲目",
   "descQueueTracks": "网络播放器播放队列中的曲目，每首一个位置，与播放器显示一致。",
   "tabMain": "配置",
-  "tabExpert": "专家"
+  "tabExpert": "专家",
+  "removalHeader": "删除数据点",
+  "removalInfo": "当适配器不再提供某个数据点时，会将其删除。这两个选项决定您记录的数据点（history、sql、influxdb）如何处理。日志会统计保留的数据点数量。",
+  "deleteRecordedStates": "删除有记录的数据点",
+  "deleteRecordedStatesHelp": "关闭：有记录的数据点保留并计入日志——请手动检查",
+  "deleteRecordedHistory": "同时删除已记录的数据",
+  "deleteRecordedHistoryHelp": "每个记录实例先删除该数据点的数据"
 }

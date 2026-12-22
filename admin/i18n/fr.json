@@ -777,5 +777,11 @@
   "queueTracks": "Titres de la file d'attente",
   "descQueueTracks": "Les titres de la file d'attente du lecteur réseau, un emplacement par titre, tels que le lecteur les affiche.",
   "tabMain": "Configuration",
-  "tabExpert": "Expert"
+  "tabExpert": "Expert",
+  "removalHeader": "Suppression des points de données",
+  "removalInfo": "Lorsque l'adaptateur ne fournit plus un point de données, il le supprime. Ces deux options déterminent ce qui arrive à un point de données que vous enregistrez (history, sql, influxdb). Le journal compte les points de données conservés.",
+  "deleteRecordedStates": "Supprimer les points de données enregistrés",
+  "deleteRecordedStatesHelp": "Désactivé : un point de données enregistré est conservé et compté dans le journal — vérifiez-le manuellement",
+  "deleteRecordedHistory": "Supprimer aussi les données enregistrées",
+  "deleteRecordedHistoryHelp": "Chaque instance d'enregistrement supprime d'abord les données du point de données"
 }

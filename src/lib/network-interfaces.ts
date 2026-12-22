@@ -1,5 +1,5 @@
 import { lookup } from "node:dns/promises";
-import { chosenAddress, localNets, type InterfaceMap } from "./network-address";
+import { chosenAddress, localNets, ownNets, type LocalNet } from "./network-address";
 
 /**
  * The interface addresses an SSDP search must leave from.
@@ -13,16 +13,16 @@ import { chosenAddress, localNets, type InterfaceMap } from "./network-address";
  * falls back to the default route (bind to `0.0.0.0`).
  *
  * @param configured the configured interface IP, or empty/undefined for "all interfaces"
- * @param ifaces the host interfaces (from `os.networkInterfaces()`)
+ * @param nets the host's networks (read fresh when not given)
  * @returns the addresses to search from — the one configured, else every non-internal IPv4
  */
-export function searchInterfaces(configured: string | undefined, ifaces: InterfaceMap): string[] {
+export function searchInterfaces(configured: string | undefined, nets: readonly LocalNet[] = localNets()): string[] {
   // What counts as "every address" and which interfaces count stands once, in the fleet master.
   const chosen = chosenAddress(configured);
   if (chosen !== undefined) {
     return [chosen];
   }
-  return localNets(ifaces)
+  return ownNets(undefined, nets)
     .filter(net => net.family === "IPv4")
     .map(net => net.address);
 }

@@ -1,6 +1,5 @@
 import { createSocket } from "node:dgram";
 import { get as httpGet, type ClientRequest } from "node:http";
-import { networkInterfaces } from "node:os";
 import { errText } from "./err-text";
 import { searchInterfaces } from "./network-interfaces";
 import { localAddressOption } from "./source-address";
@@ -98,7 +97,7 @@ export class NetworkSearch {
       return Promise.resolve([]);
     }
     return new Promise(resolve => {
-      const bindAddrs = searchInterfaces(this.deps.networkInterface(), networkInterfaces());
+      const bindAddrs = searchInterfaces(this.deps.networkInterface());
       const responders: SearchResponder[] = [];
       const sockets: ReturnType<typeof createSocket>[] = [];
       let settled = false;

@@ -24,7 +24,7 @@ const config = {
       // its types.
       dts: false,
       manifest: true,
-      name: "ConfigCustomYamahaSet",
+      name: "__FEDERATION_NAME__",
       filename: "customComponents.js",
       exposes: {
         "./Components": "./src/Components.tsx",
