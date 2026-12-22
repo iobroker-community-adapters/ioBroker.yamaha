@@ -32,13 +32,9 @@ export interface CatalogEntry {
   nameArgs?: Array<string | number>;
   /**
    * The datapoint's EXPLANATION, as its translation key (fleet standard
-   * `feedback_beschreibung_ist_erklaerung`): one short sentence saying what the value means,
-   * never the protocol identifier and never the name again. Deliberately OPTIONAL — where a
-   * datapoint explains itself (`power`, `volume`, `artist`) an invented sentence would be
-   * noise, and the standard asks for an empty field rather than filler. What must never
-   * happen is a SILENT gap, so every catalog entry without a key is covered by a pattern in
-   * `test/self-explaining.json` — the one decision file, which the fleet inventory gate holds
-   * against the built object tree — and the manifest test refuses an entry that is in neither.
+   * `feedback_beschreibung_ist_erklaerung`): one short sentence saying what the value means, never the
+   * protocol identifier and never the name again. An id several protocols build has its sentence once, in
+   * `explanation.ts`; the manifest test refuses an entry that has neither.
    */
   descKey?: I18nKey;
   /** Value semantics — drives type/role/states/range via {@link ValueSpec}. */

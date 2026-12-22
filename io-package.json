@@ -643,6 +643,19 @@
           "uk": "Усього пристроїв",
           "zh-cn": "设备总数"
         },
+        "desc": {
+          "en": "How many devices this instance looks after.",
+          "de": "Wie viele Geräte diese Instanz betreut.",
+          "ru": "Сколько устройств обслуживает этот экземпляр.",
+          "pt": "Quantos dispositivos esta instância gere.",
+          "nl": "Hoeveel apparaten deze instantie beheert.",
+          "fr": "Combien d'appareils cette instance gère.",
+          "it": "Quanti dispositivi gestisce questa istanza.",
+          "es": "Cuántos dispositivos atiende esta instancia.",
+          "pl": "Ile urządzeń obsługuje ta instancja.",
+          "uk": "Скільки пристроїв обслуговує цей екземпляр.",
+          "zh-cn": "此实例管理的设备数量。"
+        },
         "type": "number",
         "role": "value",
         "read": true,
@@ -668,6 +681,19 @@
           "uk": "Пристроїв на зв'язку",
           "zh-cn": "在线设备"
         },
+        "desc": {
+          "en": "How many of the devices answer right now.",
+          "de": "Wie viele der Geräte gerade antworten.",
+          "ru": "Сколько устройств отвечает прямо сейчас.",
+          "pt": "Quantos dos dispositivos respondem neste momento.",
+          "nl": "Hoeveel van de apparaten nu antwoorden.",
+          "fr": "Combien d'appareils répondent en ce moment.",
+          "it": "Quanti dispositivi rispondono in questo momento.",
+          "es": "Cuántos de los dispositivos responden ahora mismo.",
+          "pl": "Ile urządzeń odpowiada w tej chwili.",
+          "uk": "Скільки пристроїв відповідає просто зараз.",
+          "zh-cn": "当前有响应的设备数量。"
+        },
         "type": "number",
         "role": "value",
         "read": true,
@@ -692,6 +718,19 @@
           "pl": "Wszystkie urządzenia online",
           "uk": "Усі пристрої на зв'язку",
           "zh-cn": "所有设备在线"
+        },
+        "desc": {
+          "en": "True while every device answers; false as long as there is none.",
+          "de": "Wahr, solange jedes Gerät antwortet; falsch, solange es keines gibt.",
+          "ru": "Истина, пока отвечают все устройства; ложь, пока нет ни одного.",
+          "pt": "Verdadeiro enquanto todos os dispositivos respondem; falso enquanto não houver nenhum.",
+          "nl": "Waar zolang elk apparaat antwoordt; onwaar zolang er geen is.",
+          "fr": "Vrai tant que chaque appareil répond ; faux tant qu'il n'y en a aucun.",
+          "it": "Vero finché ogni dispositivo risponde; falso finché non ce n'è nessuno.",
+          "es": "Verdadero mientras todos los dispositivos responden; falso mientras no haya ninguno.",
+          "pl": "Prawda, gdy odpowiada każde urządzenie; fałsz, gdy nie ma żadnego.",
+          "uk": "Істина, поки відповідають усі пристрої; хибність, поки немає жодного.",
+          "zh-cn": "所有设备都有响应时为真；没有设备时为假。"
         },
         "type": "boolean",
         "role": "indicator",

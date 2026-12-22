@@ -7,6 +7,7 @@ import { chosenAddress } from "./lib/network-address";
 import { decideSourceAddress, sourceAddress } from "./lib/source-address";
 import { HOST_HOLD } from "./lib/host-hold";
 import { isGroupEnabled } from "./lib/catalog/groups";
+import { explanation } from "./lib/catalog/explanation";
 import { qualifiedName } from "./lib/catalog/qualified-name";
 import type { ObjectDef } from "./lib/catalog/types";
 import { VolumePresentation } from "./lib/volume-presentation";
@@ -2376,11 +2377,11 @@ class Yamaha extends utils.Adapter {
       common: { name: tName("deviceOrServiceConnected"), desc: tName("descDeviceOrServiceConnected") },
     };
     await refresh("info.connection", connection, () => this.extendObject("info.connection", connection));
-    const total = { common: { name: tName("devicesTotal") } };
+    const total = { common: { name: tName("devicesTotal"), desc: explanation("info.devicesTotal") } };
     await refresh("info.devicesTotal", total, () => this.extendObject("info.devicesTotal", total));
-    const online = { common: { name: tName("devicesOnline") } };
+    const online = { common: { name: tName("devicesOnline"), desc: explanation("info.devicesOnline") } };
     await refresh("info.devicesOnline", online, () => this.extendObject("info.devicesOnline", online));
-    const all = { common: { name: tName("allDevicesOnline") } };
+    const all = { common: { name: tName("allDevicesOnline"), desc: explanation("info.devicesAllOnline") } };
     await refresh("info.devicesAllOnline", all, () => this.extendObject("info.devicesAllOnline", all));
   }
 
@@ -2474,10 +2475,18 @@ class Yamaha extends utils.Adapter {
     await this.writeObject(
       `${deviceId}.info.model`,
       this.known.get(`${deviceId}.info.model`)
-        ? { common: { name: tName("model") } }
+        ? { common: { name: tName("model"), desc: explanation("info.model") } }
         : {
             type: "state",
-            common: { name: tName("model"), type: "string", role: "info.model", read: true, write: false, def: "" },
+            common: {
+              name: tName("model"),
+              desc: explanation("info.model"),
+              type: "string",
+              role: "info.model",
+              read: true,
+              write: false,
+              def: "",
+            },
             native: {},
           },
     );
@@ -2486,7 +2495,15 @@ class Yamaha extends utils.Adapter {
     // could name it without a network search. Refreshed every start: DHCP may move it.
     await this.writeObject(`${deviceId}.info.ip`, {
       type: "state",
-      common: { name: tName("ipAddress"), type: "string", role: "info.ip", read: true, write: false, def: "" },
+      common: {
+        name: tName("ipAddress"),
+        desc: explanation("info.ip"),
+        type: "string",
+        role: "info.ip",
+        read: true,
+        write: false,
+        def: "",
+      },
       native: {},
     });
     await this.writeStateNow(`${deviceId}.info.ip`, ip);
@@ -2503,6 +2520,7 @@ class Yamaha extends utils.Adapter {
         type: "state",
         common: {
           name: tName("transportConnected", proto.toUpperCase()),
+          desc: explanation(`info.transports.${proto}`),
           type: "boolean",
           role: "indicator.reachable",
           read: true,
@@ -3316,9 +3334,11 @@ class Yamaha extends utils.Adapter {
             return;
           }
           if (def.type === "state") {
+            const stateId = id.slice(id.indexOf(".") + 1);
+            const desc = def.common.desc ?? explanation(stateId);
             def = {
               ...def,
-              common: { ...def.common, name: qualifiedName(id.slice(id.indexOf(".") + 1), def.common.name) },
+              common: { ...def.common, name: qualifiedName(stateId, def.common.name), ...(desc ? { desc } : {}) },
             };
           }
           // A device whose object could not be read runs a read-in only because nothing was read — it never shrinks

@@ -89,6 +89,10 @@ an issue, attach the diagnostics report from the **Expert** tab of the instance 
 - (krobipd) Fixed: The cover address is again exactly the one the receiver reports, nothing is appended to it anymore
 - (krobipd) Changed: Datapoints of zones 2 to 4, Zone B, list slots and source presets name their zone, slot or source ("Zone 2 Mute"); the ids stay
 - (krobipd) Changed: Text, model, firmware, tuner frequency and play time datapoints carry the standard roles; several translations are fixed
+- (krobipd) New: Two settings decide what happens to a datapoint you record when the adapter no longer provides it
+- (krobipd) Improved: Every datapoint explains itself in the object tree
+- (krobipd) Improved: Your aliases follow when a device gets its new id
+- (krobipd) Changed: A start that fails ends the instance with an error instead of leaving it running without function
 - (krobipd) Changed: The YNCA control port datapoint is removed
 - (krobipd) Changed: The admin's port check now sees the network interface chosen in the settings; the instance restarts once after the update
 - (krobipd) Changed: Requires js-controller 8.0.2 and admin 8.3.27 or newer
