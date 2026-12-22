@@ -242,7 +242,7 @@ async function stopFixtures() {
 
 /**
  * Round 113: adapter-specific — the instance's native for one start. Brings up the fake devices once for the whole run —
- * they answer from their captures and keep nothing but the power switch, which every start finds on — and routes the
+ * they answer from their captures, a write holds until the next start, which finds them as captured and switched on — and routes the
  * adapter to them. Since 3.5.0 the devices are device objects, which seedInstanceObjects writes before a fresh start.
  * `typedRow` adds the typed device whose id comes from its room name (DB-04); every other key of `extra` is an instance
  * setting on top of the fixture config.

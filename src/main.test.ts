@@ -1193,6 +1193,9 @@ describe("Yamaha onReady — configured devices", () => {
     expect(i.terminate).toHaveBeenCalledWith(text, 11);
     expect(ctx.handles).toEqual([]);
     expect(ctx.i.states.get("info.devicesTotal")).toBeUndefined();
+    // Before the first read of the start, so before any write or move as well.
+    expect((ctx.i as unknown as { getStatesAsync: ReturnType<typeof vi.fn> }).getStatesAsync).not.toHaveBeenCalled();
+    expect(ctx.i.getDevicesAsync).not.toHaveBeenCalled();
   });
 
   it("refreshes the header and instance objects, so an upgraded instance gets the new names too", async () => {
@@ -2581,6 +2584,11 @@ describe("Yamaha migrations", () => {
       await ctx.i.onReady();
       await flush();
       expect(foundOf(ctx.i)).toEqual([{ id: "rx-v6a-2b3c", ip: "192.168.1.20", identity: { serial: "0A1B2B3C" } }]);
+      // Not even an object: the reader above skips a nested id and the adapter's own channel.
+      const written = (ctx.i as unknown as { extendObject: ReturnType<typeof vi.fn> }).extendObject.mock.calls
+        .filter(([, patch]) => (patch as { native?: { found?: unknown } }).native?.found !== undefined)
+        .map(([id]) => id as string);
+      expect(written).toEqual(["rx-v6a-2b3c"]);
       // The file is read once and never written again: a return to 3.3.0 still finds it.
       expect(readDiscovered).toHaveBeenCalledTimes(1);
       const next = nextStart(ctx);
@@ -2813,6 +2821,18 @@ describe("the running set follows the device list the device manager writes (3.5
     expect(foundOf(ctx.i).map(record => record.id)).toEqual(["rx-v6a-2b3c"]);
   });
 
+  it("a remembered device starts the moment the search turns on, not when the search ends", async () => {
+    mocks.found = [{ id: "rx-v6a-2b3c", ip: "192.168.1.30" }];
+    const ctx = setup();
+    await ctx.i.onReady();
+    await flush();
+    mocks.discoverYamaha.mockReturnValue(new Promise(() => undefined)); // a search still under way
+    await ctx.i.removeDevice("Living_room");
+    await ctx.i.deviceListChanged();
+    await flush();
+    expect(ctx.calls.map(c => c.device.id)).toEqual(["Living_room", "rx-v6a-2b3c"]);
+  });
+
   it("a change the card makes while the start is still on its way is followed at the end of the start", async () => {
     const ctx = setup();
     const subscribe = (ctx.i as unknown as { subscribeStatesAsync: ReturnType<typeof vi.fn> }).subscribeStatesAsync;
@@ -2865,6 +2885,37 @@ describe("Yamaha stale-object cleanup", () => {
     await ctx.i.onReady();
     await flush();
     expect(ctx.i.objects.has("Found_one.volume")).toBe(true);
+  });
+
+  it("deletes no device tree when only the read of the found devices fails", async () => {
+    const ctx = setup();
+    ctx.i.objects.set("Found_one", { type: "device", common: {}, native: { found: { ip: "192.168.1.99" } } });
+    ctx.i.objects.set("Found_one.volume", { type: "state", common: {}, native: {} });
+    const start = ctx.i as unknown as { loadRemembered(): Promise<unknown> };
+    const real = start.loadRemembered.bind(ctx.i);
+    start.loadRemembered = () => {
+      ctx.i.getDevicesAsync.mockRejectedValueOnce(new Error("objects db timeout"));
+      return real();
+    };
+    await ctx.i.onReady();
+    await flush();
+    expect(ctx.calls.map(c => c.device.id)).toEqual(["Living_room"]);
+    expect(ctx.i.objects.has("Found_one.volume")).toBe(true);
+  });
+
+  it("the found entry of a deleted device leaves its object, the entry typed by hand stays", async () => {
+    mocks.discoveredStore.excluded = [{ id: "Living_room", ip: "192.168.1.10" }];
+    const ctx = setup();
+    const stored = ctx.i.objects.get("Living_room") as { native: Record<string, unknown> };
+    ctx.i.objects.set("Living_room", {
+      ...stored,
+      native: { ...stored.native, found: { ip: "192.168.1.10" } },
+    });
+    await ctx.i.onReady();
+    await flush();
+    const native = ctx.i.objects.get("Living_room")?.native as Record<string, unknown>;
+    expect(native.found).toBeUndefined();
+    expect(native.entered).toMatchObject({ ip: "192.168.1.10" });
   });
 
   // Review 2026-10-05, A2 (proof test store-guard-chain): with the table empty the start search read the broken store as

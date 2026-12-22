@@ -308,6 +308,20 @@ describe("the windows of a receiver's HTTP calls (round 171, every declared limi
     expect(send).not.toHaveBeenCalled();
   });
 
+  test("a held call fails at once, also while the windows are full — it never waits for a place first", async () => {
+    const clock = fakeClock();
+    const hold = new HostHold(clock.now, [{ max: 1, seconds: 60, per: "host", source: "x" }]);
+    hold.attach(clock.timers);
+    const refused = hold.run("a", "/1", () => Promise.reject(new HttpStatusError("HTTP 429", 429, "97")));
+    await expect(refused).rejects.toMatchObject({ statusCode: 429 });
+    const send = vi.fn(() => Promise.resolve());
+    const answer = vi.fn();
+    hold.run("a", "/2", send).catch(answer);
+    await clock.advance(0); // the window of the first call stays full for a minute
+    expect(answer).toHaveBeenCalledWith(expect.objectContaining({ statusCode: 429 }));
+    expect(send).not.toHaveBeenCalled();
+  });
+
   test("the process's hold is made from the declaration", () => {
     expect(HOST_HOLD).toBeInstanceOf(HostHold);
   });

@@ -121,8 +121,7 @@ function rememberedModel(native: Record<string, unknown> | undefined, profile?: 
  * @returns the profile text, or undefined when the file holds none for the device
  */
 function profileText(profiles: Record<string, unknown> | undefined, deviceId: string): string | undefined {
-  const entry = profiles?.[deviceId];
-  return entry === undefined ? undefined : JSON.stringify(entry);
+  return JSON.stringify(profiles?.[deviceId]); // no entry stays undefined
 }
 
 /**

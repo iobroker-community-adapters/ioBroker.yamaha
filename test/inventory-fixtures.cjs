@@ -385,7 +385,7 @@ async function startFixtureDevices() {
   for (const fixture of fixtures) {
     const answers = fixture.ynca ? { ...fixture.ynca.answers } : undefined;
     if (answers) {
-      yncaAnswers.push({ answers, captured: answers["MAIN:PWR"] });
+      yncaAnswers.push({ answers, capture: { ...answers } });
       // Switched on by default: a fresh installation is read in completely only from a receiver that is on (Y-01).
       if (answers["MAIN:PWR"] !== undefined) {
         answers["MAIN:PWR"] = "On";
@@ -417,14 +417,16 @@ async function startFixtureDevices() {
     })),
     routes,
     /**
-     * Switch every YNCA receiver on, or back to the state its capture shows.
+     * Put every YNCA receiver back to its capture — a start finds nothing an earlier suite wrote — and switch it on,
+     * or leave the power as captured.
      *
      * @param {boolean} on true: `MAIN:PWR=On`; false: as captured
      */
     power: on => {
-      for (const { answers, captured } of yncaAnswers) {
-        if (captured !== undefined) {
-          answers["MAIN:PWR"] = on ? "On" : captured;
+      for (const { answers, capture } of yncaAnswers) {
+        Object.assign(answers, capture);
+        if (on && capture["MAIN:PWR"] !== undefined) {
+          answers["MAIN:PWR"] = "On";
         }
       }
     },

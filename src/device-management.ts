@@ -220,25 +220,17 @@ export class YamahaDeviceManagement extends DeviceManagement<AdapterInstance & D
    * @param card the running device
    */
   private async addCard(context: DeviceLoadContext<string>, card: CardDevice): Promise<void> {
-    // Model and object are independent reads — fetch them together so a card with
-    // several devices does not add up their round-trips.
-    const [model, node] = await Promise.all([
-      this.adapter.getForeignStateAsync(`${this.adapter.namespace}.${card.id}.info.model`),
-      this.adapter.getForeignObjectAsync(`${this.adapter.namespace}.${card.id}`),
-    ]);
+    const node = await this.adapter.getForeignObjectAsync(`${this.adapter.namespace}.${card.id}`);
     // The card title follows the device object's name, not the entry: an entered device carries
     // its id as its name, the 0.5.4 receiver its address — the object carries the
     // readable name the adapter learned from the device or the user typed.
     const label = typeof node?.common?.name === "string" ? node.common.name : undefined;
     // The percent answer comes from the object read above — no extra round-trip for the badge.
-    const percent = (node?.native as { volumeAsPercent?: unknown } | undefined)?.volumeAsPercent === true;
-    context.addDevice(
-      this.toDeviceInfo(
-        label && label !== card.id ? { ...card, name: label } : card,
-        typeof model?.val === "string" ? model.val : undefined,
-        percent,
-      ),
-    );
+    const native = node?.native as { volumeAsPercent?: unknown; model?: unknown } | undefined;
+    const percent = native?.volumeAsPercent === true;
+    // So does the model, for the icon: the adapter keeps every reported model at the device object.
+    const model = typeof native?.model === "string" ? native.model : undefined;
+    context.addDevice(this.toDeviceInfo(label && label !== card.id ? { ...card, name: label } : card, model, percent));
   }
 
   /**

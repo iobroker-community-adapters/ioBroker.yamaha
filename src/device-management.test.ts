@@ -1,4 +1,4 @@
-import { volumeIndicatorIcon } from "./lib/device-type";
+import { iconForModel, volumeIndicatorIcon } from "./lib/device-type";
 import type { Mock } from "vitest";
 import type * as DiscoveredStoreModule from "./lib/discovered-store";
 // tName() returns the key (with its arguments when it has any) so the tests assert on
@@ -217,12 +217,12 @@ function found(ip: string, more: Record<string, unknown> = {}): Record<string, u
 }
 
 /**
- * The adapter the manager runs in: its device objects, the live info states, and the owner methods.
+ * The adapter the manager runs in: its device objects and the owner methods. It offers no state read: a card takes
+ * everything from the device object.
  *
  * @param devices the device objects, keyed by device id
- * @param states Info states the mock answers getForeignStateAsync from
  */
-function mockAdapter(devices: Record<string, unknown> = {}, states: Record<string, unknown> = {}): any {
+function mockAdapter(devices: Record<string, unknown> = {}): any {
   const objects: Record<string, any> = Object.fromEntries(
     Object.entries(devices).map(([id, obj]) => [`yamaha.0.${id}`, structuredClone(obj)]),
   );
@@ -255,9 +255,6 @@ function mockAdapter(devices: Record<string, unknown> = {}, states: Record<strin
       merge(`yamaha.0.${id}`, patch);
       return Promise.resolve();
     }),
-    getForeignStateAsync: vi.fn((id: string) =>
-      Promise.resolve(id in states ? ({ val: states[id], ack: true } as ioBroker.State) : null),
-    ),
     // The adapter methods the backend reaches for: stop a device and drop its tree (the device object with its entry),
     // follow the list, and switch one device's volume presentation while it runs.
     removeDevice: vi.fn((id: string) => {
@@ -371,14 +368,14 @@ describe("YamahaDeviceManagement", () => {
   let adapter: ReturnType<typeof mockAdapter>;
   let dm: YamahaDeviceManagement;
 
-  function make(devices: Record<string, unknown> = {}, states: Record<string, unknown> = {}): DmInternals {
-    adapter = mockAdapter(devices, states);
+  function make(devices: Record<string, unknown> = {}): DmInternals {
+    adapter = mockAdapter(devices);
     dm = new YamahaDeviceManagement(adapter);
     return dm as unknown as DmInternals;
   }
 
-  async function cards(devices: Record<string, unknown>, states: Record<string, unknown> = {}): Promise<Card[]> {
-    const i = make(devices, states);
+  async function cards(devices: Record<string, unknown>): Promise<Card[]> {
+    const i = make(devices);
     const out: Card[] = [];
     await i.loadDevices({ addDevice: (c: unknown) => out.push(c as Card) });
     return out;
@@ -455,7 +452,11 @@ describe("YamahaDeviceManagement", () => {
 
   it("paints the device-class silhouette from the reported model", async () => {
     const plain = await cards({ Living_room: living });
-    const withModel = await cards({ Living_room: living }, { "yamaha.0.Living_room.info.model": "WX-021" });
+    const withModel = await cards({
+      Living_room: { ...living, native: { ...(living.native as Record<string, unknown>), model: "WX-021" } },
+    });
+    expect(plain[0].icon).toBe(iconForModel(undefined));
+    expect(withModel[0].icon).toBe(iconForModel("WX-021"));
     expect(withModel[0].icon).not.toBe(plain[0].icon);
   });
 
@@ -546,8 +547,8 @@ describe("YamahaDeviceManagement", () => {
 
     it("one card whose reads fail does not cost the others", async () => {
       const i = make({ Living_room: living, Kitchen: kitchen });
-      adapter.getForeignStateAsync.mockImplementation((id: string) =>
-        id.includes("Living") ? Promise.reject(new Error("states db gone")) : Promise.resolve(null),
+      adapter.getForeignObjectAsync.mockImplementation((id: string) =>
+        id.includes("Living") ? Promise.reject(new Error("objects db gone")) : Promise.resolve(null),
       );
       const out: unknown[] = [];
       await i.loadDevices({ addDevice: (c: unknown) => out.push(c) });

@@ -74,6 +74,14 @@ vi.mock("@iobroker/adapter-core", () => {
           .map(([k, v]) => ({ ...copy(v), _id: `${this.namespace}.${k}` })),
       ),
     );
+    // What the fleet's removal reads before it deletes — without it every delete fails and the tests below prove nothing.
+    public getObjectListAsync = vi.fn((params: { startkey: string; endkey: string }) =>
+      Promise.resolve({
+        rows: [...this.objects]
+          .map(([k, v]) => ({ id: `${this.namespace}.${k}`, value: copy(v) }))
+          .filter(({ id }) => id >= params.startkey && id <= params.endkey),
+      }),
+    );
     public delObjectAsync = vi.fn((id: string, options?: { recursive?: boolean }) => {
       const key = this.key(id);
       this.deleted.push(key);
