@@ -12,8 +12,9 @@ const dataDirs = vi.hoisted(() => ({ dir: "" }));
  * Orchestration tests for the adapter lifecycle. `@iobroker/adapter-core` is
  * stubbed with a minimal Adapter base class carrying in-memory object/state
  * stores; the two network-facing collaborators (the per-device transport attempt
- * and the SSDP discovery) are module-mocked, as is the discovered-devices file
- * store. The supervisor, the backoff and the pure helpers all run for real.
+ * and the SSDP discovery) are module-mocked, as are the list files of the instance
+ * data directory. The device list lives in the device objects of the in-memory
+ * store (3.5.0). The supervisor, the backoff and the pure helpers all run for real.
  */
 vi.mock("@iobroker/adapter-core", () => {
   class Adapter {
@@ -107,7 +108,8 @@ vi.mock("@iobroker/adapter-core", () => {
     public getAdapterObjectsAsync = vi.fn(() => {
       const out: Record<string, unknown> = {};
       for (const [k, v] of this.objects) {
-        out[`${this.namespace}.${k}`] = copyOf(v);
+        // As the objects database answers: every object carries its id.
+        out[`${this.namespace}.${k}`] = { ...copyOf(v), _id: `${this.namespace}.${k}` };
       }
       return Promise.resolve(out);
     });
@@ -140,6 +142,14 @@ vi.mock("@iobroker/adapter-core", () => {
       }
       return Promise.resolve(out);
     });
+    /** js-controller's view `system/device` over the namespace: every own device object, nested ones too. */
+    public getDevicesAsync = vi.fn(() =>
+      Promise.resolve(
+        [...this.objects]
+          .filter(([, v]) => v.type === "device")
+          .map(([k, v]) => ({ ...copyOf(v), _id: `${this.namespace}.${k}` })),
+      ),
+    );
     public getForeignObjectAsync = vi.fn((id: string) => Promise.resolve(copyOf(this.foreignObjects.get(id))));
     public setForeignObjectAsync = vi.fn((id: string, obj: Record<string, unknown>) => {
       this.foreignObjects.set(id, obj);
@@ -246,8 +256,19 @@ const mocks = vi.hoisted(() => ({
       }>,
     ),
   ),
+  /**
+   * The devices the search found, in their device objects (`native.found`, 3.5.0) when a test's adapter comes up —
+   * seeded by `setup` like the entered devices.
+   */
+  found: [] as Array<{
+    id: string;
+    ip: string;
+    identity?: { serial?: string; mac?: string };
+    services?: { yxc: boolean; xml: boolean };
+  }>,
   discoveredStore: {
-    devices: [] as Array<{
+    /** What `discovered.json` of a version before 3.5.0 holds — read once, by the takeover. */
+    file: [] as Array<{
       id: string;
       ip: string;
       identity?: { serial?: string; mac?: string };
@@ -255,8 +276,8 @@ const mocks = vi.hoisted(() => ({
     }>,
     ignored: [] as string[],
     excluded: [] as Array<{ id: string; ip?: string; identity?: { serial?: string; mac?: string } }>,
-    /** When true, the store cannot be read at all (a damaged file) — not the same as an empty one. */
-    unreadable: false,
+    /** When true, `discovered.json` cannot be read at all (a damaged file) — not the same as an empty one. */
+    fileUnreadable: false,
     /** When true, `excluded.json` cannot be read (a damaged file). */
     excludedUnreadable: false,
   },
@@ -301,25 +322,21 @@ vi.mock("./lib/discovered-store", async importOriginal => {
   const actual = await importOriginal<typeof DiscoveredStoreModule>();
   const read =
     <T>(list: () => T[], broken: () => boolean) =>
-    (_d: unknown, unreadable?: (problem: string) => void): Promise<T[]> => {
+    (_d: unknown, unreadable?: (problem: string) => void): T[] => {
       if (broken()) {
         unreadable?.("Unexpected end of JSON input");
-        return Promise.resolve([]);
+        return [];
       }
-      return Promise.resolve(structuredClone(list()));
+      return structuredClone(list());
     };
   return {
     isExcluded: actual.isExcluded,
     readDiscovered: vi.fn(
       read(
-        () => mocks.discoveredStore.devices,
-        () => mocks.discoveredStore.unreadable,
+        () => mocks.discoveredStore.file,
+        () => mocks.discoveredStore.fileUnreadable,
       ),
     ),
-    writeDiscovered: vi.fn((_d: unknown, devices: Array<{ id: string; ip: string }>) => {
-      mocks.discoveredStore.devices = devices;
-      return Promise.resolve(true);
-    }),
     readIgnored: vi.fn(
       read(
         () => mocks.discoveredStore.ignored,
@@ -328,7 +345,7 @@ vi.mock("./lib/discovered-store", async importOriginal => {
     ),
     writeIgnored: vi.fn((_d: unknown, ids: string[]) => {
       mocks.discoveredStore.ignored = [...ids];
-      return Promise.resolve(true);
+      return true;
     }),
     readExcluded: vi.fn(
       read(
@@ -338,7 +355,7 @@ vi.mock("./lib/discovered-store", async importOriginal => {
     ),
     writeExcluded: vi.fn((_d: unknown, entries: typeof mocks.discoveredStore.excluded) => {
       mocks.discoveredStore.excluded = [...entries];
-      return Promise.resolve(true);
+      return true;
     }),
   };
 });
@@ -500,7 +517,7 @@ import * as mainModule from "./main";
 import { DISCOVERY_SCHEMA } from "./lib/lifecycle/discovery-schema";
 import { DEVICE_TYPE_ICONS, iconForModel } from "./lib/device-type";
 import { MAX_HTTP_BODY_BYTES } from "./lib/util";
-import { LABEL_RANK } from "./lib/pure-helpers";
+import { deviceRows, isDottedQuad, LABEL_RANK } from "./lib/pure-helpers";
 import { PushLiveness } from "./lib/yxc/push-liveness";
 import { identityOfDeviceObject, PROFILE_KEY } from "./lib/lifecycle/capability-profile";
 import { mergedWith } from "./lib/known-objects";
@@ -521,8 +538,10 @@ function copyOf<T>(value: T | undefined): T | null {
   return value === undefined || value === null ? null : structuredClone(value);
 }
 
-import { isExcluded, writeDiscovered } from "./lib/discovered-store";
+import { isExcluded, readDiscovered } from "./lib/discovered-store";
+import { deviceListsOf, storedFound, type DeviceLists } from "./lib/device-list";
 import type { ConnectionHandle } from "./lib/controller";
+import type { DeviceRecord } from "./lib/types";
 
 const { Yamaha } = mainModule as unknown as { Yamaha: new () => ioBroker.Adapter };
 
@@ -559,7 +578,7 @@ function internalOf(adapter: ioBroker.Adapter): {
   onUnload(cb: () => void): void;
   onStateChange(id: string, state: unknown): void;
   reportConnection(deviceId: string, connected: boolean): void;
-  removeDevice(deviceId: string): Promise<void>;
+  removeDevice(deviceId: string): Promise<boolean>;
   startDevice(device: unknown, pushReceiver: unknown): Promise<void>;
   persistDeviceNative(deviceId: string, native: Record<string, unknown>): void;
   setVolumePercent(deviceId: string, on: boolean): Promise<void>;
@@ -574,7 +593,8 @@ function internalOf(adapter: ioBroker.Adapter): {
   setTransports(deviceId: string, names: string[]): void;
   onSsdpAlive(notify: { nts: "alive"; location?: string }, address: string): void;
   rediscoverNow(lifted: readonly string[]): void;
-  updateTableAddress(deviceId: string, ip: string): Promise<void>;
+  updateEnteredAddress(deviceId: string, ip: string): Promise<void>;
+  deviceListChanged(admitted?: readonly string[]): Promise<void>;
   writtenObjects: Map<string, Map<string, string>>;
   forgetWritten(id: string): void;
   removed: Set<string>;
@@ -590,6 +610,7 @@ function internalOf(adapter: ioBroker.Adapter): {
   subscribeFails: Error | undefined;
   setStateFail: Error | null;
   extendObjectFail: Error | null;
+  getDevicesAsync: ReturnType<typeof vi.fn>;
   log: Record<"debug" | "info" | "warn" | "error", ReturnType<typeof vi.fn>>;
   setTimeout: ReturnType<typeof vi.fn>;
   clearTimeout: ReturnType<typeof vi.fn>;
@@ -613,16 +634,78 @@ interface Ctx {
 }
 
 /**
- * Build an adapter with a config and a fake per-device attempt.
+ * Seed devices the user entered, as the takeover of the old device table leaves them (3.5.0): each row in its own device
+ * object, `native.entered` carrying the id as its name — the 0.5.4 receiver its address. Merged into an object the
+ * test laid down before.
  *
- * @param config native config fields for this run
- * @param opts   which device ids fail to connect or never answer
+ * @param i the adapter
+ * @param rows the device table's rows
+ */
+function seedEntered(i: ReturnType<typeof internalOf>, rows: unknown): void {
+  for (const row of deviceRows(rows)) {
+    const name = row.name !== undefined && isDottedQuad(row.name) ? row.name : row.id;
+    const prev = i.objects.get(row.id);
+    i.objects.set(row.id, {
+      type: "device",
+      common: { name: row.id },
+      ...prev,
+      native: { ...(prev?.native ?? {}), entered: { name, ip: row.ip } },
+    });
+  }
+}
+
+/**
+ * Seed devices the search found, in their device objects (`native.found`). Merged into an object the test laid down
+ * before.
+ *
+ * @param i the adapter
+ * @param records the found devices
+ */
+function seedFound(i: ReturnType<typeof internalOf>, records: readonly DeviceRecord[]): void {
+  for (const record of records) {
+    const prev = i.objects.get(record.id);
+    i.objects.set(record.id, {
+      type: "device",
+      common: { name: record.id },
+      ...prev,
+      native: { ...(prev?.native ?? {}), found: storedFound(record) },
+    });
+  }
+}
+
+/**
+ * The device list as the adapter's device objects carry it.
+ *
+ * @param i the adapter
+ * @returns the entered and the found devices
+ */
+function listsOf(i: ReturnType<typeof internalOf>): DeviceLists {
+  return deviceListsOf(
+    [...i.objects].map(([id, obj]) => ({ ...obj, _id: `yamaha.0.${id}` })),
+    "yamaha.0",
+  );
+}
+
+/**
+ * The found devices the adapter's device objects carry.
+ *
+ * @param i the adapter
+ * @returns the found devices
+ */
+function foundOf(i: ReturnType<typeof internalOf>): DeviceRecord[] {
+  return listsOf(i).found;
+}
+
+/**
+ * Build an adapter with a fake per-device attempt — no device list of its own.
+ *
+ * @param opts which device ids fail to connect or never answer
  * @param opts.failIds Device ids whose fake attempt reports failure
  * @param opts.hangIds Device ids whose fake attempt never answers (stays pending)
+ * @returns the context
  */
-function setup(config: Record<string, unknown> = {}, opts: { failIds?: string[]; hangIds?: string[] } = {}): Ctx {
+function build(opts: { failIds?: string[]; hangIds?: string[] } = {}): Ctx {
   const i = internalOf(new Yamaha());
-  i.config = { devices: [{ name: "Living room", ip: "192.168.1.10" }], ...config };
   const calls: AttemptCall[] = [];
   const handles: FakeHandle[] = [];
   mocks.attemptDevice.mockImplementation((device: AttemptCall["device"], deps: AttemptCall["deps"]) => {
@@ -638,6 +721,41 @@ function setup(config: Record<string, unknown> = {}, opts: { failIds?: string[];
     return Promise.resolve(h);
   });
   return { i, calls, handles };
+}
+
+/**
+ * Build an adapter with a config, its device list and a fake per-device attempt.
+ *
+ * Since 3.5.0 the device list lives in the device objects: `entered` are the devices typed by hand, written as the rows
+ * of the old device table (`{ name, ip }`, an `id` where the row carries one); with them the found devices of
+ * `mocks.found`. Both stand in their device objects at once and again at the first start — merged into an object the
+ * test laid down in between.
+ *
+ * @param config native config fields for this run, and `entered` (default: one receiver "Living room")
+ * @param opts   which device ids fail to connect or never answer
+ * @param opts.failIds Device ids whose fake attempt reports failure
+ * @param opts.hangIds Device ids whose fake attempt never answers (stays pending)
+ * @returns the context
+ */
+function setup(config: Record<string, unknown> = {}, opts: { failIds?: string[]; hangIds?: string[] } = {}): Ctx {
+  const { entered = [{ name: "Living room", ip: "192.168.1.10" }], ...native } = config;
+  const ctx = build(opts);
+  ctx.i.config = native;
+  const seed = (): void => {
+    seedEntered(ctx.i, entered);
+    seedFound(ctx.i, mocks.found);
+  };
+  seed();
+  const start = ctx.i.onReady.bind(ctx.i);
+  let started = false;
+  ctx.i.onReady = () => {
+    if (!started) {
+      started = true;
+      seed();
+    }
+    return start();
+  };
+  return ctx;
 }
 
 /** Let the supervisor's async attempt chain settle. */
@@ -685,7 +803,7 @@ const flushPatches = async (ctx: Ctx): Promise<void> => {
  */
 function nextStart(prev: Ctx, opts: { failIds?: string[]; hangIds?: string[] } = {}): Ctx {
   const native = (prev.i.foreignObjects.get("system.adapter.yamaha.0")?.native ?? {}) as Record<string, unknown>;
-  const next = setup({}, opts);
+  const next = build(opts);
   next.i.config = Object.fromEntries(Object.entries(native).filter(([, v]) => v !== null && v !== undefined));
   for (const [id, obj] of prev.i.objects) {
     next.i.objects.set(id, obj);
@@ -702,10 +820,11 @@ function nextStart(prev: Ctx, opts: { failIds?: string[]; hangIds?: string[] } =
 beforeEach(() => {
   vi.clearAllMocks();
   dataDirs.dir = mkdtempSync(join(tmpdir(), "yamaha-main-"));
-  mocks.discoveredStore.devices = [];
+  mocks.found = [];
+  mocks.discoveredStore.file = [];
   mocks.discoveredStore.ignored = [];
   mocks.discoveredStore.excluded = [];
-  mocks.discoveredStore.unreadable = false;
+  mocks.discoveredStore.fileUnreadable = false;
   mocks.discoveredStore.excludedUnreadable = false;
   mocks.pushReceivers.length = 0;
   mocks.listeners.length = 0;
@@ -924,6 +1043,7 @@ describe("Yamaha onReady — configured devices", () => {
       type: "device",
       common: { name: "Wohnzimmer" },
       native: {
+        entered: { name: "Living_room", ip: "192.168.1.10" },
         label: "Wohnzimmer",
         labelRank: LABEL_RANK.user,
         volumeAsPercent: true,
@@ -974,24 +1094,27 @@ describe("Yamaha onReady — configured devices", () => {
     expect(Object.keys(program.common.states).sort()).toEqual(["Jazz", "Straight"]);
   });
 
-  it("skips a configured row whose object id is already taken", async () => {
-    const ctx = setup({
-      devices: [
-        { name: "Living room", ip: "192.168.1.10" },
-        { name: "Living*room", ip: "192.168.1.11" },
-      ],
+  it("the takeover skips a table row whose object id another row already took", async () => {
+    const ctx = setup({ entered: [] });
+    ctx.i.foreignObjects.set("system.adapter.yamaha.0", {
+      native: {
+        devices: [
+          { name: "Living room", ip: "192.168.1.10" },
+          { name: "Living*room", ip: "192.168.1.11" },
+        ],
+      },
     });
     await ctx.i.onReady();
     await flush();
     // Two devices on one object tree would overwrite each other's values.
-    expect(ctx.calls.map(c => c.device.ip)).toEqual(["192.168.1.10"]);
+    expect(listsOf(ctx.i).entered).toEqual([{ id: "Living_room", name: "Living_room", ip: "192.168.1.10" }]);
     expect(ctx.i.log.warn).toHaveBeenCalledWith(expect.stringContaining("already used by another device"));
   });
 
   it("reports the adapter connected while ANY device is connected", async () => {
     const ctx = setup(
       {
-        devices: [
+        entered: [
           { name: "A", ip: "192.168.1.10" },
           { name: "B", ip: "192.168.1.11" },
         ],
@@ -1093,23 +1216,25 @@ describe("Yamaha onReady — configured devices", () => {
 });
 
 describe("Yamaha auto-discovery", () => {
-  it("scans when the device table is empty and remembers what it found", async () => {
+  it("scans when nothing is entered and remembers what it found in the device object", async () => {
     mocks.discoverYamaha.mockResolvedValue([{ ip: "192.168.1.20", name: "RX-V685" }]);
-    const ctx = setup({ devices: [] });
+    const ctx = setup({ entered: [] });
     await ctx.i.onReady();
     await flush();
     expect(ctx.calls.map(c => c.device.ip)).toEqual(["192.168.1.20"]);
     // Persisting the find is the standby protection: a receiver that is off during
     // the next start would otherwise disappear from the tree.
-    expect(writeDiscovered).toHaveBeenCalledWith({}, [expect.objectContaining({ ip: "192.168.1.20" })]);
+    expect(foundOf(ctx.i)).toEqual([expect.objectContaining({ ip: "192.168.1.20" })]);
+    // The settings stay as they are — a write there restarts the instance.
+    expect(ctx.i.foreignObjects.has("system.adapter.yamaha.0")).toBe(false);
   });
 
   it("moves a remembered device that now answers at another address instead of losing it", async () => {
     // DHCP moved the receiver. Keyed by address the merge dropped the find as an id clash and
     // the device stayed offline for good — the id, not the address, is the device.
-    mocks.discoveredStore.devices = [{ id: "RX-V685", ip: "192.168.1.20" }];
+    mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
     mocks.discoverYamaha.mockResolvedValue([{ ip: "192.168.1.99", name: "RX-V685" }]);
-    const ctx = setup({ devices: [] });
+    const ctx = setup({ entered: [] });
     await ctx.i.onReady();
     await flush();
     expect(ctx.calls.map(c => c.device.ip)).toEqual(["192.168.1.20", "192.168.1.99"]);
@@ -1121,9 +1246,9 @@ describe("Yamaha auto-discovery", () => {
   });
 
   it("leaves a rediscovered device alone while its address is unchanged", async () => {
-    mocks.discoveredStore.devices = [{ id: "RX-V685", ip: "192.168.1.20" }];
+    mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
     mocks.discoverYamaha.mockResolvedValue([{ ip: "192.168.1.20", name: "RX-V685" }]);
-    const ctx = setup({ devices: [] });
+    const ctx = setup({ entered: [] });
     await ctx.i.onReady();
     await flush();
     expect(ctx.calls).toHaveLength(1);
@@ -1132,30 +1257,30 @@ describe("Yamaha auto-discovery", () => {
   it("does not set up a device the user deleted from the card list", async () => {
     mocks.discoveredStore.ignored = ["RX-V685"];
     mocks.discoverYamaha.mockResolvedValue([{ ip: "192.168.1.20", name: "RX-V685" }]);
-    const ctx = setup({ devices: [] });
+    const ctx = setup({ entered: [] });
     await ctx.i.onReady();
     await flush();
     expect(ctx.calls).toHaveLength(0);
     // The exclusion also keeps it out of the remembered list, so nothing resurrects it later.
-    expect(mocks.discoveredStore.devices).toEqual([]);
+    expect(foundOf(ctx.i)).toEqual([]);
   });
 
   it("a remembered device that is on the exclusion list is not started at all", async () => {
-    // The two stores are kept in step by the delete action, but `writeDiscovered` swallows a
-    // failed write: a device recorded as excluded may still sit in the discovery file, and the
-    // start path used to run it from there — tree rebuilt, the delete undone by a restart.
-    mocks.discoveredStore.devices = [
+    // The delete action records the exclusion, then deletes the device object — a delete that
+    // failed there leaves a device recorded as excluded with its found entry, and the start
+    // path used to run it from there — tree rebuilt, the delete undone by a restart.
+    mocks.found = [
       { id: "RX-V685", ip: "192.168.1.20" },
       { id: "WX-021", ip: "192.168.1.21" },
     ];
     mocks.discoveredStore.excluded = [{ id: "RX-V685", ip: "192.168.1.20" }];
-    const ctx = setup({ devices: [] });
+    const ctx = setup({ entered: [] });
     await ctx.i.onReady();
     await flush();
     expect(ctx.calls.map(c => c.device.id)).toEqual(["WX-021"]);
     expect(ctx.i.objects.has("RX-V685")).toBe(false);
-    // And the file is brought back in step.
-    expect(mocks.discoveredStore.devices).toEqual([{ id: "WX-021", ip: "192.168.1.21" }]);
+    // And the list is brought back in step.
+    expect(foundOf(ctx.i)).toEqual([{ id: "WX-021", ip: "192.168.1.21" }]);
   });
 
   it("skips a found device that matches an exclusion entry by address", async () => {
@@ -1163,15 +1288,17 @@ describe("Yamaha auto-discovery", () => {
     // is what keeps the receiver out when the search finds it under its own name.
     mocks.discoveredStore.excluded = [{ id: "Kitchen", ip: "192.168.1.20" }];
     mocks.discoverYamaha.mockResolvedValue([{ ip: "192.168.1.20", name: "Yamaha RX-V6a" }]);
-    const ctx = setup({ devices: [] });
+    const ctx = setup({ entered: [] });
     await ctx.i.onReady();
     await flush();
     expect(ctx.calls).toHaveLength(0);
-    expect(mocks.discoveredStore.devices).toEqual([]);
+    expect(foundOf(ctx.i)).toEqual([]);
   });
 
   it("a search that was already running when the card was deleted does not bring the device back", async () => {
-    mocks.discoveredStore.devices = [{ id: "RX-V685", ip: "192.168.1.20" }];
+    // The id a search gives this find (3.0.0): the delete takes the found entry with the device object, so the late find
+    // is matched by its id alone.
+    mocks.found = [{ id: "rx-v685", ip: "192.168.1.20" }];
     let release: (found: Array<{ ip: string; name: string }>) => void = () => undefined;
     // The background search starts right behind the remembered device and hangs in its
     // collect window while the user clicks delete.
@@ -1180,20 +1307,20 @@ describe("Yamaha auto-discovery", () => {
         release = resolve;
       }),
     );
-    const ctx = setup({ devices: [] });
+    const ctx = setup({ entered: [] });
     await ctx.i.onReady();
     await flush();
-    await ctx.i.removeDevice("RX-V685");
+    await ctx.i.removeDevice("rx-v685");
     release([{ ip: "192.168.1.20", name: "RX-V685" }]);
     await flush();
     // Neither remembered again nor started again: the initial start is the only attempt.
-    expect(mocks.discoveredStore.devices).toEqual([]);
-    expect(ctx.calls.filter(c => c.device.id === "RX-V685")).toHaveLength(1);
+    expect(foundOf(ctx.i)).toEqual([]);
+    expect(ctx.calls.filter(c => c.device.id === "rx-v685")).toHaveLength(1);
   });
 
   it("writes the identity a transport learned to the device object and the discovery store", async () => {
-    mocks.discoveredStore.devices = [{ id: "RX-V685", ip: "192.168.1.20" }];
-    const ctx = setup({ devices: [] });
+    mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
+    const ctx = setup({ entered: [] });
     await ctx.i.onReady();
     await flush();
     // The transports write their answers into the profile; the adapter reads the identity from
@@ -1205,9 +1332,7 @@ describe("Yamaha auto-discovery", () => {
     expect(ctx.i.pendingDevicePatches.get("RX-V685")?.native).toEqual({
       identity: { serial: "0E897553", mac: null },
     });
-    expect(mocks.discoveredStore.devices).toEqual([
-      { id: "RX-V685", ip: "192.168.1.20", identity: { serial: "0E897553" } },
-    ]);
+    expect(foundOf(ctx.i)).toEqual([{ id: "RX-V685", ip: "192.168.1.20", identity: { serial: "0E897553" } }]);
     expect(ctx.i.deviceRecords.get("RX-V685")?.identity).toEqual({ serial: "0E897553" });
   });
 
@@ -1215,16 +1340,16 @@ describe("Yamaha auto-discovery", () => {
     // Without the stamp the record looks like a table row to everything that reads `source`:
     // its identity would not be written into the discovery file, and the next search would
     // read it against the running set as if the user had typed it.
-    mocks.discoveredStore.devices = [{ id: "RX-V685", ip: "192.168.1.20" }];
+    mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
     mocks.discoverYamaha.mockResolvedValue([{ ip: "192.168.1.30", name: "WX-030" }]);
-    const ctx = setup({ devices: [] });
+    const ctx = setup({ entered: [] });
     await ctx.i.onReady();
     await flush();
     expect(ctx.i.deviceRecords.get("wx-030")?.source).toBe("discovered");
     ctx.i.profiles.get("wx-030")!.identity = () => ({ serial: "0E897553" });
     ctx.i.reportConnection("wx-030", true);
     await flush();
-    expect(mocks.discoveredStore.devices).toContainEqual({
+    expect(foundOf(ctx.i)).toContainEqual({
       id: "wx-030",
       ip: "192.168.1.30",
       identity: { serial: "0E897553" },
@@ -1232,8 +1357,8 @@ describe("Yamaha auto-discovery", () => {
   });
 
   it("an identity the store already carries is written to the device object at start, and a stored one is read back", async () => {
-    mocks.discoveredStore.devices = [{ id: "RX-V685", ip: "192.168.1.20", identity: { mac: "00A0DED4F504" } }];
-    const ctx = setup({ devices: [] });
+    mocks.found = [{ id: "RX-V685", ip: "192.168.1.20", identity: { mac: "00A0DED4F504" } }];
+    const ctx = setup({ entered: [] });
     ctx.i.objects.set("RX-V685", { type: "device", common: {}, native: { identity: { serial: "0E897553" } } });
     await ctx.i.onReady();
     await flush();
@@ -1245,8 +1370,8 @@ describe("Yamaha auto-discovery", () => {
   // only: the next receiver that DHCP gave that address stayed out of every search for good.
   it("the identity the search read reaches the device object, and a delete excludes by it — not by the address", async () => {
     const identity = { serial: "0A1B2B3C", mac: "00A0DE0A1B2C" };
-    mocks.discoveredStore.devices = [{ id: "rx-v6a-2b3c", ip: "192.168.1.20", identity }];
-    const ctx = setup({ devices: [], discovery: "always" });
+    mocks.found = [{ id: "rx-v6a-2b3c", ip: "192.168.1.20", identity }];
+    const ctx = setup({ entered: [], discovery: "always" });
     // Own-namespace objects through the foreign read, as js-controller answers it.
     (ctx.i as unknown as { getForeignObjectAsync: unknown }).getForeignObjectAsync = vi.fn((id: string) => {
       const object = id.startsWith("yamaha.0.") ? ctx.i.objects.get(id.slice(9)) : ctx.i.foreignObjects.get(id);
@@ -1294,42 +1419,34 @@ describe("Yamaha auto-discovery", () => {
 
   describe("a find and the table rows", () => {
     const v6a = { serial: "0A1B2C3D", mac: "00A0DE0A1B2C" };
-    let ctxTable: Ctx | undefined;
-    const table = (): unknown[] | undefined =>
-      (ctxTable?.i.foreignObjects.get("system.adapter.yamaha.0")?.native as { devices?: unknown[] } | undefined)
-        ?.devices;
     /**
-     * The instance object as js-controller keeps it — the table lives in its native.
+     * The entered devices as their device objects carry them.
      *
      * @param ctx the adapter under test
+     * @returns name and address of each entry
      */
-    const seedTable = (ctx: Ctx): void => {
-      ctxTable = ctx;
-      ctx.i.foreignObjects.set("system.adapter.yamaha.0", { native: { devices: ctx.i.config.devices } });
-    };
+    const table = (ctx: Ctx): Array<{ name?: string; ip: string }> =>
+      listsOf(ctx.i).entered.map(({ name, ip }) => ({ name, ip }));
 
-    it("moves a migrated row to the address the search proves and updates the table", async () => {
+    it("moves a migrated row to the address the search proves and updates its entry", async () => {
       // The row the 0.5.4 upgrade wrote (name = address); its identity was learned in an earlier
       // run and sits at the device object. The receiver now answers at .20.
-      const ctx = setup({ devices: [{ name: "192.168.1.10", ip: "192.168.1.10" }], discovery: "always" });
-      seedTable(ctx);
+      const ctx = setup({ entered: [{ name: "192.168.1.10", ip: "192.168.1.10" }], discovery: "always" });
       ctx.i.objects.set("192_168_1_10", { type: "device", common: {}, native: { identity: v6a } });
       mocks.discoverYamaha.mockResolvedValue([{ ip: "192.168.1.20", name: "Yamaha RX-V6a", identity: v6a }]);
       await ctx.i.onReady();
       await flush();
       expect(ctx.calls.at(-1)?.device).toMatchObject({ id: "192_168_1_10", ip: "192.168.1.20" });
       expect(ctx.i.knownDeviceIps.has("192.168.1.10")).toBe(false);
-      expect(table()).toEqual([{ name: "192.168.1.10", ip: "192.168.1.20" }]);
-      expect(ctx.i.log.info).toHaveBeenCalledWith(expect.stringContaining("updated the device table"));
+      expect(table(ctx)).toEqual([{ name: "192.168.1.10", ip: "192.168.1.20" }]);
       // Not a second card: the find was the row itself.
-      expect(mocks.discoveredStore.devices).toEqual([]);
+      expect(foundOf(ctx.i)).toEqual([]);
     });
 
     // A mixed identity (or two devices of one model) let two finds claim one migrated row: moved to
     // either, the table was rewritten and the instance restarted on every start (A17).
     it("two finds that both claim one migrated row move nothing", async () => {
-      const ctx = setup({ devices: [{ name: "192.168.1.10", ip: "192.168.1.10" }], discovery: "always" });
-      seedTable(ctx);
+      const ctx = setup({ entered: [{ name: "192.168.1.10", ip: "192.168.1.10" }], discovery: "always" });
       const mixed = { serial: "0A0A0A0A", mac: "00A0DED15025" };
       ctx.i.objects.set("192_168_1_10", { type: "device", common: {}, native: { identity: mixed } });
       mocks.discoverYamaha.mockResolvedValue([
@@ -1339,7 +1456,7 @@ describe("Yamaha auto-discovery", () => {
       await ctx.i.onReady();
       await flush();
       expect(ctx.calls.every(c => c.device.ip === "192.168.1.10")).toBe(true);
-      expect(table()).toEqual([{ name: "192.168.1.10", ip: "192.168.1.10" }]);
+      expect(table(ctx)).toEqual([{ name: "192.168.1.10", ip: "192.168.1.10" }]);
     });
 
     // A row that kept a hostname (0.5.x took `config.ip` over as it was) was compared with the
@@ -1347,14 +1464,14 @@ describe("Yamaha auto-discovery", () => {
     // "elsewhere" otherwise (audit 2026-09-24, A12).
     it("a hostname row learns its identity from a find at its resolved address and is not started twice", async () => {
       dnsTable.names = { "yamaha.fritz.box": "192.168.1.20" };
-      const ctx = setup({ devices: [{ name: "Living", ip: "yamaha.fritz.box" }], discovery: "always" });
+      const ctx = setup({ entered: [{ name: "Living", ip: "yamaha.fritz.box" }], discovery: "always" });
       mocks.discoverYamaha.mockResolvedValue([{ ip: "192.168.1.20", name: "Yamaha RX-V6a", identity: v6a }]);
       await ctx.i.onReady();
       await flush();
       dnsTable.names = {};
       expect(ctx.calls.map(c => c.device.id)).toEqual(["Living"]);
       expect(ctx.i.deviceRecords.get("Living")?.identity).toEqual(v6a);
-      expect(mocks.discoveredStore.devices).toEqual([]);
+      expect(foundOf(ctx.i)).toEqual([]);
       expect(ctx.i.log.warn).not.toHaveBeenCalledWith(expect.stringContaining("the device table says"));
     });
 
@@ -1363,7 +1480,7 @@ describe("Yamaha auto-discovery", () => {
     // 2026-09-24, A12).
     it("deleting a hostname row also forgets the address it resolved to", async () => {
       dnsTable.names = { "yamaha.fritz.box": "192.168.1.20" };
-      const ctx = setup({ devices: [{ name: "Living", ip: "yamaha.fritz.box" }] });
+      const ctx = setup({ entered: [{ name: "Living", ip: "yamaha.fritz.box" }] });
       await ctx.i.onReady();
       await flush();
       dnsTable.names = {};
@@ -1375,8 +1492,7 @@ describe("Yamaha auto-discovery", () => {
     });
 
     it("a manual row is warned about, once, and stays where it was typed", async () => {
-      const ctx = setup({ devices: [{ name: "Living", ip: "192.168.1.10" }], discovery: "always" });
-      seedTable(ctx);
+      const ctx = setup({ entered: [{ name: "Living", ip: "192.168.1.10" }], discovery: "always" });
       ctx.i.objects.set("Living", { type: "device", common: {}, native: { identity: v6a } });
       mocks.discoverYamaha.mockResolvedValue([{ ip: "192.168.1.20", name: "Yamaha RX-V6a", identity: v6a }]);
       await ctx.i.onReady();
@@ -1386,28 +1502,27 @@ describe("Yamaha auto-discovery", () => {
       const warns = ctx.i.log.warn.mock.calls.filter(c => String(c[0]).includes("stays at the typed address"));
       expect(warns).toHaveLength(1);
       expect(String(warns[0][0])).toContain("192.168.1.20");
-      expect(mocks.discoveredStore.devices).toEqual([]);
+      expect(foundOf(ctx.i)).toEqual([]);
       expect(ctx.calls.every(c => c.device.ip === "192.168.1.10")).toBe(true);
-      expect(table()).toEqual([{ name: "Living", ip: "192.168.1.10" }]);
+      expect(table(ctx)).toEqual([{ name: "Living", ip: "192.168.1.10" }]);
     });
 
     it("a find at a manual row's own address teaches that row its identity", async () => {
-      const ctx = setup({ devices: [{ name: "Living", ip: "192.168.1.10" }], discovery: "always" });
+      const ctx = setup({ entered: [{ name: "Living", ip: "192.168.1.10" }], discovery: "always" });
       mocks.discoverYamaha.mockResolvedValue([{ ip: "192.168.1.10", name: "Yamaha RX-V6a", identity: v6a }]);
       await ctx.i.onReady();
       await flush();
       expect(ctx.i.deviceRecords.get("Living")?.identity).toEqual(v6a);
-      expect(mocks.discoveredStore.devices).toEqual([]);
+      expect(foundOf(ctx.i)).toEqual([]);
     });
 
     it("an offline migrated row without identity adopts the only find of its model, at the new address", async () => {
       // The device moved BEFORE this version ever learned its serial (e.g. during the update):
       // the row is offline, the find is a stranger by id — the remembered model is the proof.
       const ctx = setup(
-        { devices: [{ name: "192.168.1.10", ip: "192.168.1.10" }], discovery: "always" },
+        { entered: [{ name: "192.168.1.10", ip: "192.168.1.10" }], discovery: "always" },
         { failIds: ["192_168_1_10"] },
       );
-      seedTable(ctx);
       ctx.i.rememberedModelOf = () => "RX-V6A";
       mocks.discoverYamaha.mockResolvedValue([
         { ip: "192.168.1.20", name: "Yamaha RX-V6a", model: "RX-V6A", identity: v6a },
@@ -1415,14 +1530,14 @@ describe("Yamaha auto-discovery", () => {
       await ctx.i.onReady();
       await flush();
       expect(ctx.calls.at(-1)?.device).toMatchObject({ id: "192_168_1_10", ip: "192.168.1.20", identity: v6a });
-      expect(mocks.discoveredStore.devices).toEqual([]); // no second card
-      expect(table()).toEqual([{ name: "192.168.1.10", ip: "192.168.1.20" }]);
+      expect(foundOf(ctx.i)).toEqual([]); // no second card
+      expect(table(ctx)).toEqual([{ name: "192.168.1.10", ip: "192.168.1.20" }]);
     });
 
     it("two offline migrated rows of the same model are no proof — the find becomes a new device", async () => {
       const ctx = setup(
         {
-          devices: [
+          entered: [
             { name: "192.168.1.10", ip: "192.168.1.10" },
             { name: "192.168.1.11", ip: "192.168.1.11" },
           ],
@@ -1436,16 +1551,14 @@ describe("Yamaha auto-discovery", () => {
       ]);
       await ctx.i.onReady();
       await flush();
-      expect(mocks.discoveredStore.devices).toEqual([
-        { id: "rx-v6a-2c3d", ip: "192.168.1.20", identity: v6a, model: "RX-V6A" },
-      ]);
+      expect(foundOf(ctx.i)).toEqual([{ id: "rx-v6a-2c3d", ip: "192.168.1.20", identity: v6a, model: "RX-V6A" }]);
     });
 
     it("a migrated row still on its first attempt is not offline — it does not adopt a stranger of its model", async () => {
       // Offline is proven by a failed attempt, not assumed from "not connected yet": a slow row
       // must not swallow a second receiver of the same model that the search sees first.
       const ctx = setup(
-        { devices: [{ name: "192.168.1.10", ip: "192.168.1.10" }], discovery: "always" },
+        { entered: [{ name: "192.168.1.10", ip: "192.168.1.10" }], discovery: "always" },
         { hangIds: ["192_168_1_10"] },
       );
       ctx.i.rememberedModelOf = () => "RX-V6A";
@@ -1454,16 +1567,14 @@ describe("Yamaha auto-discovery", () => {
       ]);
       await ctx.i.onReady();
       await flush();
-      expect(mocks.discoveredStore.devices).toEqual([
-        { id: "rx-v6a-2c3d", ip: "192.168.1.20", identity: v6a, model: "RX-V6A" },
-      ]);
+      expect(foundOf(ctx.i)).toEqual([{ id: "rx-v6a-2c3d", ip: "192.168.1.20", identity: v6a, model: "RX-V6A" }]);
       expect(ctx.calls.filter(c => c.device.id === "192_168_1_10").every(c => c.device.ip === "192.168.1.10")).toBe(
         true,
       );
     });
 
     it("a migrated row that is online and without identity does not adopt a stranger of its model", async () => {
-      const ctx = setup({ devices: [{ name: "192.168.1.10", ip: "192.168.1.10" }], discovery: "always" });
+      const ctx = setup({ entered: [{ name: "192.168.1.10", ip: "192.168.1.10" }], discovery: "always" });
       ctx.i.rememberedModelOf = () => "RX-V6A";
       mocks.discoverYamaha.mockResolvedValue([
         { ip: "192.168.1.20", name: "Yamaha RX-V6a", model: "RX-V6A", identity: v6a },
@@ -1471,26 +1582,24 @@ describe("Yamaha auto-discovery", () => {
       await ctx.i.onReady();
       await flush();
       // The row answers at its own address: a second RX-V6A is simply a second device.
-      expect(mocks.discoveredStore.devices).toEqual([
-        { id: "rx-v6a-2c3d", ip: "192.168.1.20", identity: v6a, model: "RX-V6A" },
-      ]);
+      expect(foundOf(ctx.i)).toEqual([{ id: "rx-v6a-2c3d", ip: "192.168.1.20", identity: v6a, model: "RX-V6A" }]);
     });
   });
 
   it("a device deleted and re-admitted in the same session is started by the next search", async () => {
-    mocks.discoveredStore.devices = [{ id: "RX-V685", ip: "192.168.1.20" }];
-    const ctx = setup({ devices: [] });
+    mocks.found = [{ id: "rx-v685", ip: "192.168.1.20" }]; // the id a search gives this find (3.0.0)
+    const ctx = setup({ entered: [] });
     await ctx.i.onReady();
     await flush();
-    await ctx.i.removeDevice("RX-V685");
+    await ctx.i.removeDevice("rx-v685");
     mocks.discoverYamaha.mockResolvedValue([{ ip: "192.168.1.20", name: "RX-V685" }]);
-    ctx.i.rediscoverNow(["RX-V685"]);
+    ctx.i.rediscoverNow(["rx-v685"]);
     await flush();
-    expect(ctx.calls.filter(c => c.device.id === "RX-V685")).toHaveLength(2); // the start, and the re-admission
+    expect(ctx.calls.filter(c => c.device.id === "rx-v685")).toHaveLength(2); // the start, and the re-admission
   });
 
   it("rediscoverNow searches nothing while the search is off", async () => {
-    const ctx = setup({ devices: [{ name: "Living", ip: "192.168.1.10" }] });
+    const ctx = setup({ entered: [{ name: "Living", ip: "192.168.1.10" }] });
     await ctx.i.onReady();
     await flush();
     mocks.discoverYamaha.mockClear();
@@ -1507,11 +1616,11 @@ describe("Yamaha auto-discovery", () => {
   // Whether a device's MusicCast events arrive is a verdict about the DEVICE: a reconnect must not
   // start it over (audit 2026-09-24, C1).
   it("every attempt of a device carries the same push-event verdict, another device its own", async () => {
-    mocks.discoveredStore.devices = [
+    mocks.found = [
       { id: "WX", ip: "1.1.1.1" },
       { id: "RX", ip: "1.1.1.2" },
     ];
-    const ctx = setup({ devices: [] }, { failIds: ["WX"] });
+    const ctx = setup({ entered: [] }, { failIds: ["WX"] });
     await ctx.i.onReady();
     await flush();
     const retry = (): void => {
@@ -1531,8 +1640,8 @@ describe("Yamaha auto-discovery", () => {
   });
 
   it("the first attempt tries every transport; a retry in the same failure streak narrows; the attempt after a success is full again", async () => {
-    mocks.discoveredStore.devices = [{ id: "WX", ip: "1.1.1.1", services: { yxc: true, xml: false } }];
-    const ctx = setup({ devices: [] }, { failIds: ["WX"] });
+    mocks.found = [{ id: "WX", ip: "1.1.1.1", services: { yxc: true, xml: false } }];
+    const ctx = setup({ entered: [] }, { failIds: ["WX"] });
     await ctx.i.onReady();
     await flush();
     const attempts = (): unknown[] =>
@@ -1570,14 +1679,13 @@ describe("Yamaha auto-discovery", () => {
       // "auto-discovery via SSDP …" at info with no result line read as "still searching"
       // (krobi 2026-09-22) — an announced action reports its outcome at the same level.
       mocks.discoverYamaha.mockResolvedValue([{ ip: "192.168.1.20", name: "RX-V685" }]);
-      const ctx = setup({ devices: [] });
+      const ctx = setup({ entered: [] });
       await ctx.i.onReady();
       await flush();
       expect(ctx.i.log.info).toHaveBeenCalledWith("network search finished — found 1 device(s)");
 
       mocks.discoverYamaha.mockResolvedValue([]);
-      mocks.discoveredStore.devices = []; // the first search remembered RX-V685 — start from nothing again
-      const empty = setup({ devices: [] });
+      const empty = setup({ entered: [] });
       await empty.i.onReady();
       await flush();
       expect(empty.i.log.info).toHaveBeenCalledWith(
@@ -1586,7 +1694,7 @@ describe("Yamaha auto-discovery", () => {
     });
 
     it("a search the user asked for says what it looks for and what it did not find", async () => {
-      const ctx = setup({ devices: [] });
+      const ctx = setup({ entered: [] });
       await ctx.i.onReady();
       await flush();
       mocks.discoverYamaha.mockResolvedValue([]);
@@ -1599,7 +1707,7 @@ describe("Yamaha auto-discovery", () => {
     });
 
     it("a search the user asked for that finds the device says only that", async () => {
-      const ctx = setup({ devices: [] });
+      const ctx = setup({ entered: [] });
       await ctx.i.onReady();
       await flush();
       mocks.discoverYamaha.mockResolvedValue([{ ip: "192.168.1.20", name: "Yamaha RX-V6a" }]);
@@ -1615,7 +1723,7 @@ describe("Yamaha auto-discovery", () => {
     const idle = (ctx: Ctx): unknown[] => ctx.i.setTimeout.mock.calls.filter(c => Number(c[1]) > 200000);
 
     it("with nothing running the search is armed again every five minutes — a device switched on later is found without a restart", async () => {
-      const ctx = setup({ devices: [] });
+      const ctx = setup({ entered: [] });
       await ctx.i.onReady();
       await flush();
       expect(idle(ctx)).toHaveLength(1);
@@ -1627,8 +1735,8 @@ describe("Yamaha auto-discovery", () => {
 
     // Deleting the last found device left nothing that would arm a search (audit 2026-09-24, A11).
     it("deleting the last running device arms the idle search", async () => {
-      mocks.discoveredStore.devices = [{ id: "RX-V685", ip: "192.168.1.20" }];
-      const ctx = setup({ devices: [] });
+      mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
+      const ctx = setup({ entered: [] });
       await ctx.i.onReady();
       await flush();
       expect(idle(ctx)).toHaveLength(0);
@@ -1637,15 +1745,15 @@ describe("Yamaha auto-discovery", () => {
     });
 
     it("once a device runs, the idle search is not armed", async () => {
-      mocks.discoveredStore.devices = [{ id: "RX-V685", ip: "192.168.1.20" }];
-      const ctx = setup({ devices: [] });
+      mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
+      const ctx = setup({ entered: [] });
       await ctx.i.onReady();
       await flush();
       expect(idle(ctx)).toHaveLength(0);
     });
 
     it("with the search off, nothing is armed", async () => {
-      const ctx = setup({ devices: [], discovery: "never" });
+      const ctx = setup({ entered: [], discovery: "never" });
       await ctx.i.onReady();
       await flush();
       expect(idle(ctx)).toHaveLength(0);
@@ -1656,9 +1764,9 @@ describe("Yamaha auto-discovery", () => {
     const v6a = { serial: "0A1B2C3D", mac: "00A0DE0A1B2C" };
 
     it("a NOTIFY from an unknown address probes it and moves the device it names", async () => {
-      mocks.discoveredStore.devices = [{ id: "Yamaha_RX-V6a", ip: "192.168.1.10", identity: v6a }];
+      mocks.found = [{ id: "Yamaha_RX-V6a", ip: "192.168.1.10", identity: v6a }];
       mocks.probeDescription.mockResolvedValue({ ip: "192.168.1.20", name: "Yamaha RX-V6a", identity: v6a });
-      const ctx = setup({ devices: [] });
+      const ctx = setup({ entered: [] });
       await ctx.i.onReady();
       await flush();
       ctx.i.onSsdpAlive({ nts: "alive", location: "http://192.168.1.20:49154/desc.xml" }, "192.168.1.20");
@@ -1684,9 +1792,9 @@ describe("Yamaha auto-discovery", () => {
       // Without the wait two supervisors overlap for one id: the old attempt (still timing out
       // on the dead address) writes info.* next to the new one — the delete path waits for
       // exactly this reason (`awaitSettled`), the move has to as well.
-      mocks.discoveredStore.devices = [{ id: "Yamaha_RX-V6a", ip: "192.168.1.10", identity: v6a }];
+      mocks.found = [{ id: "Yamaha_RX-V6a", ip: "192.168.1.10", identity: v6a }];
       let releaseOld: () => void = () => undefined;
-      const ctx = setup({ devices: [] });
+      const ctx = setup({ entered: [] });
       mocks.attemptDevice.mockImplementation((device: AttemptCall["device"], deps: AttemptCall["deps"]) => {
         ctx.calls.push({ device, deps });
         if (device.ip === "192.168.1.10") {
@@ -1717,9 +1825,9 @@ describe("Yamaha auto-discovery", () => {
      * @returns the context and the release of the old attempt
      */
     async function hangingMove(): Promise<{ ctx: Ctx; releaseOld: () => void }> {
-      mocks.discoveredStore.devices = [{ id: "Yamaha_RX-V6a", ip: "192.168.1.10", identity: v6a }];
+      mocks.found = [{ id: "Yamaha_RX-V6a", ip: "192.168.1.10", identity: v6a }];
       let releaseOld: () => void = () => undefined;
-      const ctx = setup({ devices: [] });
+      const ctx = setup({ entered: [] });
       mocks.attemptDevice.mockImplementation((device: AttemptCall["device"], deps: AttemptCall["deps"]) => {
         ctx.calls.push({ device, deps });
         if (device.ip === "192.168.1.10") {
@@ -1771,23 +1879,20 @@ describe("Yamaha auto-discovery", () => {
       expect(ctx.calls.filter(c => c.device.ip === "192.168.1.20")).toHaveLength(0);
     });
 
-    // A delete writes its own table; the move's write came after it and put the row back.
-    it("a move's table write is dropped once the row was deleted", async () => {
-      const ctx = setup({ devices: [{ name: "192.168.1.10", ip: "192.168.1.10" }] });
+    // A delete takes the device object and its entry with it; the move's write came after it and made a bare one again.
+    it("a move's address write is dropped once the device was deleted", async () => {
+      const ctx = setup({ entered: [{ name: "192.168.1.10", ip: "192.168.1.10" }] });
       await ctx.i.onReady();
       await flush();
-      ctx.i.foreignObjects.set("system.adapter.yamaha.0", {
-        native: { devices: [{ name: "192.168.1.10", ip: "192.168.1.10" }] },
-      });
-      const before = JSON.stringify(ctx.i.foreignObjects.get("system.adapter.yamaha.0"));
       ctx.i.removed.add("192_168_1_10");
-      await ctx.i.updateTableAddress("192_168_1_10", "192.168.1.20");
-      expect(JSON.stringify(ctx.i.foreignObjects.get("system.adapter.yamaha.0"))).toBe(before);
+      ctx.i.objects.delete("192_168_1_10");
+      await ctx.i.updateEnteredAddress("192_168_1_10", "192.168.1.20");
+      expect(ctx.i.objects.has("192_168_1_10")).toBe(false);
     });
 
     // An attempt that finishes while the adapter unloads raised the protocol flags again (A3).
     it("an attempt finishing during the unload does not raise the protocol flags", async () => {
-      const ctx = setup({ devices: [{ name: "Living room", ip: "192.168.1.10" }] });
+      const ctx = setup({ entered: [{ name: "Living room", ip: "192.168.1.10" }] });
       await ctx.i.onReady();
       await flush();
       const deps = ctx.calls[0].deps;
@@ -1800,7 +1905,7 @@ describe("Yamaha auto-discovery", () => {
       // A receiver announces itself early in its boot, before its HTTP server answers — the
       // first probe fails. The boot burst must not be locked out for a minute on that.
       mocks.probeDescription.mockResolvedValueOnce(undefined);
-      const ctx = setup({ devices: [] });
+      const ctx = setup({ entered: [] });
       await ctx.i.onReady();
       await flush();
       const now = vi.spyOn(Date, "now");
@@ -1819,7 +1924,7 @@ describe("Yamaha auto-discovery", () => {
     // description only; every television was re-probed every five seconds (audit 2026-09-24, A7).
     it("a non-Yamaha device is probed at most once a minute, also with a flush between its alives", async () => {
       mocks.probeDescription.mockResolvedValue(null);
-      const ctx = setup({ devices: [] });
+      const ctx = setup({ entered: [] });
       await ctx.i.onReady();
       await flush();
       const now = vi.spyOn(Date, "now");
@@ -1839,20 +1944,18 @@ describe("Yamaha auto-discovery", () => {
         name: "WX-030",
         identity: { serial: "0E897553" },
       });
-      const ctx = setup({ devices: [] });
+      const ctx = setup({ entered: [] });
       await ctx.i.onReady();
       await flush();
       ctx.i.onSsdpAlive({ nts: "alive", location: "http://192.168.1.30/d.xml" }, "192.168.1.30");
       await flush();
       expect(ctx.calls.map(c => c.device.id)).toContain("wx-030");
-      expect(mocks.discoveredStore.devices).toEqual([
-        { id: "wx-030", ip: "192.168.1.30", identity: { serial: "0E897553" } },
-      ]);
+      expect(foundOf(ctx.i)).toEqual([{ id: "wx-030", ip: "192.168.1.30", identity: { serial: "0E897553" } }]);
     });
 
     it("a NOTIFY from a running device's own address is not probed — that is its periodic alive", async () => {
-      mocks.discoveredStore.devices = [{ id: "RX-V685", ip: "192.168.1.20" }];
-      const ctx = setup({ devices: [] });
+      mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
+      const ctx = setup({ entered: [] });
       await ctx.i.onReady();
       await flush();
       ctx.i.onSsdpAlive({ nts: "alive", location: "http://192.168.1.20/d.xml" }, "192.168.1.20");
@@ -1861,7 +1964,7 @@ describe("Yamaha auto-discovery", () => {
     });
 
     it("a NOTIFY without a location, or from a non-Yamaha device, changes nothing", async () => {
-      const ctx = setup({ devices: [] });
+      const ctx = setup({ entered: [] });
       await ctx.i.onReady();
       await flush();
       ctx.i.onSsdpAlive({ nts: "alive" }, "10.0.0.9");
@@ -1869,11 +1972,11 @@ describe("Yamaha auto-discovery", () => {
       await flush();
       expect(mocks.probeDescription).toHaveBeenCalledTimes(1);
       expect(ctx.calls).toHaveLength(0);
-      expect(mocks.discoveredStore.devices).toEqual([]);
+      expect(foundOf(ctx.i)).toEqual([]);
     });
 
     it("the same unknown address is probed at most once a minute", async () => {
-      const ctx = setup({ devices: [] });
+      const ctx = setup({ entered: [] });
       await ctx.i.onReady();
       await flush();
       const now = vi.spyOn(Date, "now");
@@ -1890,7 +1993,7 @@ describe("Yamaha auto-discovery", () => {
 
     it("starts the listener on the search's interfaces when the search is on, and closes it on unload", async () => {
       net.interfaces.value = { en0: [{ address: "10.0.0.5", family: "IPv4", internal: false, cidr: "10.0.0.5/24" }] };
-      const ctx = setup({ devices: [], bind: "10.0.0.5" });
+      const ctx = setup({ entered: [], bind: "10.0.0.5" });
       await ctx.i.onReady();
       await flush();
       expect(mocks.listeners).toHaveLength(1);
@@ -1903,7 +2006,7 @@ describe("Yamaha auto-discovery", () => {
     // Round 87: an address the host does not carry falls back to every address, said in exactly one warning.
     it("an address the host does not carry: the listener takes every address, and one warning says so", async () => {
       net.interfaces.value = { en0: [{ address: "10.0.0.7", family: "IPv4", internal: false, cidr: "10.0.0.7/24" }] };
-      const ctx = setup({ devices: [], bind: "10.0.0.5" });
+      const ctx = setup({ entered: [], bind: "10.0.0.5" });
       await ctx.i.onReady();
       await flush();
       expect(mocks.listeners[0].deps.interfaces).toEqual(["10.0.0.7"]);
@@ -1915,8 +2018,8 @@ describe("Yamaha auto-discovery", () => {
     // An announcement is read against the RUNNING set; heard before the table rows ran, a moved
     // device was taken for a stranger (audit 2026-09-24, A8).
     it("starts the listener only after the device rows run", async () => {
-      mocks.discoveredStore.devices = [{ id: "RX-V685", ip: "192.168.1.20" }];
-      const ctx = setup({ devices: [] });
+      mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
+      const ctx = setup({ entered: [] });
       let runningAtStart = -1;
       mocks.listenerStart = (): void => {
         runningAtStart = ctx.i.deviceRecords.size;
@@ -1928,7 +2031,7 @@ describe("Yamaha auto-discovery", () => {
     });
 
     it("does not start the listener while the search is off", async () => {
-      const ctx = setup({ devices: [{ name: "Living", ip: "192.168.1.10" }] }); // auto + a typed row
+      const ctx = setup({ entered: [{ name: "Living", ip: "192.168.1.10" }] }); // auto + a typed row
       await ctx.i.onReady();
       await flush();
       expect(mocks.listeners).toHaveLength(0);
@@ -1936,7 +2039,7 @@ describe("Yamaha auto-discovery", () => {
 
     it("runs on without the listener when port 1900 cannot be bound, and says so once", async () => {
       mocks.listenerBindFails = true;
-      const ctx = setup({ devices: [] });
+      const ctx = setup({ entered: [] });
       await ctx.i.onReady();
       await flush();
       expect(ctx.i.log.warn).toHaveBeenCalledWith(expect.stringContaining("SSDP listener unavailable"));
@@ -1947,7 +2050,7 @@ describe("Yamaha auto-discovery", () => {
 
     it("an alive arriving while the adapter unloads is ignored", async () => {
       mocks.probeDescription.mockResolvedValue({ ip: "192.168.1.30", name: "WX-030" });
-      const ctx = setup({ devices: [] });
+      const ctx = setup({ entered: [] });
       await ctx.i.onReady();
       await flush();
       await new Promise<void>(resolve => ctx.i.onUnload(resolve));
@@ -1958,8 +2061,8 @@ describe("Yamaha auto-discovery", () => {
   });
 
   it("removeDevice stops the supervisor, drops the tree and updates the overview", async () => {
-    mocks.discoveredStore.devices = [{ id: "RX-V685", ip: "192.168.1.20" }];
-    const ctx = setup({ devices: [] });
+    mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
+    const ctx = setup({ entered: [] });
     await ctx.i.onReady();
     await flush();
     ctx.i.objects.set("RX-V685.player.track", { type: "state", common: {}, native: {} });
@@ -1984,8 +2087,8 @@ describe("Yamaha auto-discovery", () => {
   });
 
   it("removeDevice counts exactly the device's state objects", async () => {
-    mocks.discoveredStore.devices = [{ id: "RX-V685", ip: "192.168.1.20" }];
-    const ctx = setup({ devices: [] });
+    mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
+    const ctx = setup({ entered: [] });
     await ctx.i.onReady();
     await flush();
     const before = [...ctx.i.objects.entries()].filter(
@@ -1998,8 +2101,8 @@ describe("Yamaha auto-discovery", () => {
   });
 
   it("removeDevice forgets what it cached, so the same id starts clean", async () => {
-    mocks.discoveredStore.devices = [{ id: "RX-V685", ip: "192.168.1.20" }];
-    const ctx = setup({ devices: [] });
+    mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
+    const ctx = setup({ entered: [] });
     await ctx.i.onReady();
     await flush();
     const setStateAck = ctx.calls[0].deps.setStateAck as (id: string, value: unknown) => void;
@@ -2024,8 +2127,8 @@ describe("Yamaha auto-discovery", () => {
   });
 
   it("removeDevice cancels a pending native write, so the deleted device stays deleted", async () => {
-    mocks.discoveredStore.devices = [{ id: "RX-V685", ip: "192.168.1.20" }];
-    const ctx = setup({ devices: [] });
+    mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
+    const ctx = setup({ entered: [] });
     await ctx.i.onReady();
     await flush();
     expect(ctx.i.objects.has("RX-V685")).toBe(true);
@@ -2045,10 +2148,10 @@ describe("Yamaha auto-discovery", () => {
   it("waits for a running connection attempt before deleting the device's tree", async () => {
     // `stopDevice` only marks the supervisor closed; an attempt past its await still builds the
     // tree to the end. Deleted underneath it, the objects it writes afterwards survive as orphans.
-    mocks.discoveredStore.devices = [{ id: "RX-V685", ip: "192.168.1.20" }];
+    mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
     let finish: (h: null) => void = () => {};
     let deps: AttemptCall["deps"] | undefined;
-    const ctx = setup({ devices: [] });
+    const ctx = setup({ entered: [] });
     mocks.attemptDevice.mockImplementation((_device: AttemptCall["device"], d: AttemptCall["deps"]) => {
       deps = d;
       return new Promise<null>(resolve => (finish = resolve));
@@ -2075,8 +2178,8 @@ describe("Yamaha auto-discovery", () => {
   // A first connect learns over tens of seconds; each partial write was one more write of the device
   // object — four to seven per start in the inventory run (audit 2026-09-29, E2).
   it("holds a device's patches until its first connect ends, then writes them as one", async () => {
-    mocks.discoveredStore.devices = [{ id: "RX-V685", ip: "192.168.1.20" }];
-    const ctx = setup({ devices: [] });
+    mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
+    const ctx = setup({ entered: [] });
     // The first attempt is still running (a YNCA sweep takes tens of seconds at the listed pace).
     mocks.attemptDevice.mockImplementation(() => new Promise<null>(() => undefined));
     await ctx.i.onReady();
@@ -2093,8 +2196,8 @@ describe("Yamaha auto-discovery", () => {
   });
 
   it("drops a native patch that arrives after the device was removed", async () => {
-    mocks.discoveredStore.devices = [{ id: "RX-V685", ip: "192.168.1.20" }];
-    const ctx = setup({ devices: [] });
+    mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
+    const ctx = setup({ entered: [] });
     await ctx.i.onReady();
     await flush();
     await ctx.i.removeDevice("RX-V685");
@@ -2110,8 +2213,8 @@ describe("Yamaha auto-discovery", () => {
   });
 
   it("arms one throttled search while an auto-found device is offline", async () => {
-    mocks.discoveredStore.devices = [{ id: "RX-V685", ip: "192.168.1.20" }];
-    const ctx = setup({ devices: [] }, { failIds: ["RX-V685"] });
+    mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
+    const ctx = setup({ entered: [] }, { failIds: ["RX-V685"] });
     await ctx.i.onReady();
     await flush();
     // Armed, and waiting out the throttle after the start-up search — not scanning at once.
@@ -2126,8 +2229,8 @@ describe("Yamaha auto-discovery", () => {
     // A receiver that moved answers nowhere at its old address: the first transport to notice
     // (YNCA, within ~90 s) is the signal — waiting for the last one (MusicCast, ~15 min) and
     // then five more minutes of throttle is what made an address change take twenty minutes.
-    mocks.discoveredStore.devices = [{ id: "RX-V685", ip: "192.168.1.20" }];
-    const ctx = setup({ devices: [] });
+    mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
+    const ctx = setup({ entered: [] });
     await ctx.i.onReady();
     await flush();
     // Relative to the last search, so a little under the 20 s constant — and clear of every other
@@ -2144,7 +2247,7 @@ describe("Yamaha auto-discovery", () => {
   });
 
   it("a migrated row loses a transport: the quick search is armed for it too", async () => {
-    const ctx = setup({ devices: [{ name: "192.168.1.10", ip: "192.168.1.10" }], discovery: "always" });
+    const ctx = setup({ entered: [{ name: "192.168.1.10", ip: "192.168.1.10" }], discovery: "always" });
     await ctx.i.onReady();
     await flush();
     ctx.i.setTransports("192_168_1_10", ["xml"]);
@@ -2153,7 +2256,7 @@ describe("Yamaha auto-discovery", () => {
   });
 
   it("a manual device never arms the quick search — it is off, not moved", async () => {
-    const ctx = setup({ devices: [{ name: "Living", ip: "192.168.1.10" }], discovery: "always" });
+    const ctx = setup({ entered: [{ name: "Living", ip: "192.168.1.10" }], discovery: "always" });
     await ctx.i.onReady();
     await flush();
     ctx.i.setTransports("Living", ["ynca"]);
@@ -2162,8 +2265,8 @@ describe("Yamaha auto-discovery", () => {
   });
 
   it("says once, at debug, that an offline device was not found anywhere, and keeps retrying its address", async () => {
-    mocks.discoveredStore.devices = [{ id: "RX-V685", ip: "192.168.1.20" }];
-    const ctx = setup({ devices: [] }, { failIds: ["RX-V685"] });
+    mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
+    const ctx = setup({ entered: [] }, { failIds: ["RX-V685"] });
     await ctx.i.onReady();
     await flush();
     await ctx.i.discoverAdditionalDevices(ctx.i.pushReceiver);
@@ -2172,13 +2275,13 @@ describe("Yamaha auto-discovery", () => {
     expect(lines).toHaveLength(1);
     expect(String(lines[0][0])).toContain("192.168.1.20");
     // Nothing changed: the record, its address and its objects stay; the supervisor retries.
-    expect(mocks.discoveredStore.devices).toEqual([{ id: "RX-V685", ip: "192.168.1.20" }]);
+    expect(foundOf(ctx.i)).toEqual([{ id: "RX-V685", ip: "192.168.1.20" }]);
     expect(ctx.i.objects.has("RX-V685")).toBe(true);
   });
 
   it("the not-found line is said again after the device came back and went away once more", async () => {
-    mocks.discoveredStore.devices = [{ id: "RX-V685", ip: "192.168.1.20" }];
-    const ctx = setup({ devices: [] }, { failIds: ["RX-V685"] });
+    mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
+    const ctx = setup({ entered: [] }, { failIds: ["RX-V685"] });
     await ctx.i.onReady();
     await flush();
     const lines = (): unknown[] =>
@@ -2194,9 +2297,9 @@ describe("Yamaha auto-discovery", () => {
     // Until 2.10.0 only the records from onReady carried `source: "discovered"`; a device the
     // background search added ran without it, and the rediscovery bailed on the source check —
     // a newcomer that later moved to another address was never searched for again.
-    mocks.discoveredStore.devices = [{ id: "RX-V685", ip: "192.168.1.20" }];
+    mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
     mocks.discoverYamaha.mockResolvedValue([{ ip: "192.168.1.21", name: "WX-021" }]);
-    const ctx = setup({ devices: [] }, { failIds: ["wx-021"] });
+    const ctx = setup({ entered: [] }, { failIds: ["wx-021"] });
     await ctx.i.onReady();
     await flush();
     expect(ctx.calls.map(c => c.device.id)).toContain("wx-021");
@@ -2205,9 +2308,9 @@ describe("Yamaha auto-discovery", () => {
   });
 
   it("arms the search again for a remembered device the background search moved to a new address", async () => {
-    mocks.discoveredStore.devices = [{ id: "RX-V685", ip: "192.168.1.20" }];
+    mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
     mocks.discoverYamaha.mockResolvedValue([{ ip: "192.168.1.30", name: "RX-V685" }]);
-    const ctx = setup({ devices: [] });
+    const ctx = setup({ entered: [] });
     await ctx.i.onReady();
     await flush();
     // The move restarted the device at the new address (second attempt for the same id).
@@ -2221,35 +2324,41 @@ describe("Yamaha auto-discovery", () => {
     expect(armed()).toHaveLength(1);
   });
 
-  it("rewrites the discovery file only when a search changed something", async () => {
+  it("writes a found device's object only when a search changed something", async () => {
     // While a device is offline the search repeats every five minutes; an unchanged result
-    // must not rewrite an identical file each round.
-    mocks.discoveredStore.devices = [{ id: "RX-V685", ip: "192.168.1.20" }];
+    // must not rewrite an identical device object each round.
+    mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
     mocks.discoverYamaha.mockResolvedValue([{ ip: "192.168.1.20", name: "RX-V685" }]);
-    const ctx = setup({ devices: [] }, { failIds: ["RX-V685"] });
+    const ctx = setup({ entered: [] }, { failIds: ["RX-V685"] });
+    const spies = ctx.i as unknown as Record<"extendObject" | "setForeignObject", ReturnType<typeof vi.fn>>;
+    const foundWrites = (): number =>
+      [...spies.extendObject.mock.calls, ...spies.setForeignObject.mock.calls].filter(
+        ([id, obj]) =>
+          String(id).endsWith("RX-V685") && (obj as { native?: { found?: unknown } })?.native?.found !== undefined,
+      ).length;
     await ctx.i.onReady();
     await flush();
     const searches = (): Array<[() => void, number]> =>
       ctx.i.setTimeout.mock.calls.filter(c => Number(c[1]) > 200000) as Array<[() => void, number]>;
     expect(searches()).toHaveLength(1);
-    expect(writeDiscovered).not.toHaveBeenCalled();
+    expect(foundWrites()).toBe(0);
     searches()[0][0]();
     await flush();
-    expect(writeDiscovered).not.toHaveBeenCalled();
-    // The device moved: that is a change, and the file follows.
+    expect(foundWrites()).toBe(0);
+    // The device moved: that is a change, and its object follows.
     mocks.discoverYamaha.mockResolvedValue([{ ip: "192.168.1.30", name: "RX-V685" }]);
     ctx.i.setTimeout.mockClear();
     ctx.i.reportConnection("RX-V685", false);
     searches()[0][0]();
     await flush();
-    expect(writeDiscovered).toHaveBeenCalledTimes(1);
-    expect(writeDiscovered).toHaveBeenCalledWith({}, [{ id: "RX-V685", ip: "192.168.1.30" }]);
+    expect(foundWrites()).toBe(1);
+    expect(foundOf(ctx.i)).toEqual([{ id: "RX-V685", ip: "192.168.1.30" }]);
   });
 
   it("keeps running the remembered devices when the scan itself fails", async () => {
-    mocks.discoveredStore.devices = [{ id: "RX-V685", ip: "192.168.1.20" }];
+    mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
     mocks.discoverYamaha.mockRejectedValue(new Error("no route to multicast"));
-    const ctx = setup({ devices: [] });
+    const ctx = setup({ entered: [] });
     await ctx.i.onReady();
     await flush();
     expect(ctx.i.log.warn).toHaveBeenCalledWith(expect.stringContaining("auto-discovery scan failed"));
@@ -2266,9 +2375,9 @@ describe("Yamaha auto-discovery", () => {
   });
 
   it("starts remembered devices without waiting for the search, and adds what it finds", async () => {
-    mocks.discoveredStore.devices = [{ id: "RX-V685", ip: "192.168.1.20" }];
+    mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
     mocks.discoverYamaha.mockResolvedValue([{ ip: "192.168.1.21", name: "WX-021" }]);
-    const ctx = setup({ devices: [] });
+    const ctx = setup({ entered: [] });
     await ctx.i.onReady();
     // The remembered device is already under supervision before the search settles —
     // its collect window used to gate every restart although the device was known.
@@ -2285,48 +2394,55 @@ describe("Yamaha auto-discovery", () => {
 });
 
 describe("Yamaha migrations", () => {
+  /**
+   * The writes of the instance object — each one restarts the instance (js-controller 7.2.2).
+   *
+   * @param ctx the start
+   * @returns the writes
+   */
+  const settingsWrites = (ctx: Ctx): unknown[][] =>
+    (
+      ctx.i as unknown as { extendForeignObjectAsync: ReturnType<typeof vi.fn> }
+    ).extendForeignObjectAsync.mock.calls.filter(call => call[0] === "system.adapter.yamaha.0");
+
   // Every change to the instance object restarts the instance (js-controller 7.2.2) — a start that
   // changes its settings does it in ONE write and ends there; the next start runs the devices
   // (audit 2026-09-29, A23/A36).
-  it("carries the previous adapter's single device over into the table, in one write that ends the start", async () => {
-    const ctx = setup({ devices: [], ip: "192.168.1.30" });
+  it("carries the previous adapter's single device into its device object, in one write that ends the start", async () => {
+    const ctx = setup({ entered: [] });
     ctx.i.foreignObjects.set("system.adapter.yamaha.0", { native: { devices: [], ip: "192.168.1.30" } });
     await ctx.i.onReady();
     await flush();
     expect(ctx.calls).toEqual([]);
+    // The address stays the entry's name: it marks the receiver the adapter follows to a new address.
+    expect(listsOf(ctx.i).entered).toEqual([{ id: "192_168_1_30", name: "192.168.1.30", ip: "192.168.1.30" }]);
     const native = ctx.i.foreignObjects.get("system.adapter.yamaha.0")?.native as Record<string, unknown>;
-    expect(native.devices).toEqual([{ name: "192.168.1.30", ip: "192.168.1.30" }]);
+    expect(native.devices).toBeNull();
     expect(native.ip).toBeNull();
-    expect(
-      (ctx.i as unknown as { extendForeignObjectAsync: ReturnType<typeof vi.fn> }).extendForeignObjectAsync,
-    ).toHaveBeenCalledTimes(1);
+    expect(settingsWrites(ctx)).toHaveLength(1);
 
     const next = nextStart(ctx);
     await next.i.onReady();
     await flush();
-    // Without this an upgraded instance starts with an empty table and silently
+    // Without this an upgraded instance starts with an empty list and silently
     // stops driving the receiver it had.
     expect(next.calls.map(c => c.device.ip)).toEqual(["192.168.1.30"]);
-    // The migrated row is not a typed one: the search stays on (in the background, behind the
-    // row) — it is what follows the receiver to a new address.
+    // The carried-over device is not a typed one: the search stays on (in the background, behind
+    // it) — it is what follows the receiver to a new address.
     expect(mocks.discoverYamaha).toHaveBeenCalledTimes(1);
     // The next start finds nothing to migrate: it writes the instance object no more.
-    expect(
-      (
-        next.i as unknown as { extendForeignObjectAsync: ReturnType<typeof vi.fn> }
-      ).extendForeignObjectAsync.mock.calls.filter(call => call[0] === "system.adapter.yamaha.0"),
-    ).toEqual([]);
+    expect(settingsWrites(next)).toEqual([]);
   });
 
-  it("runs the migrated device even when the table cannot be persisted", async () => {
-    const ctx = setup({ devices: [], ip: "192.168.1.30" });
+  it("runs the carried-over device even when the settings cannot be written", async () => {
+    const ctx = setup({ entered: [] });
     ctx.i.foreignObjects.set("system.adapter.yamaha.0", { native: { devices: [], ip: "192.168.1.30" } });
     (
       ctx.i as unknown as { extendForeignObjectAsync: ReturnType<typeof vi.fn> }
     ).extendForeignObjectAsync.mockRejectedValue(new Error("objects db read-only"));
     await ctx.i.onReady();
     await flush();
-    // Persisting is a convenience for the admin view, not a precondition — the start goes on.
+    // The device object carries it already — the settings write only takes the old keys away.
     expect(ctx.calls.map(c => c.device.ip)).toEqual(["192.168.1.30"]);
     expect(ctx.i.log.warn).toHaveBeenCalledWith(expect.stringContaining("Settings migration could not be stored"));
   });
@@ -2334,14 +2450,15 @@ describe("Yamaha migrations", () => {
   // js-controller never removes a native key: left in place, the old address brought a deleted
   // migrated device back on the next start (audit 2026-09-24, A5).
   it("drops the previous adapter's address keys in the same write that carries the device over", async () => {
-    const ctx = setup({ devices: [], ip: "192.168.1.30", IP: "192.168.1.30" });
+    const ctx = setup({ entered: [] });
     ctx.i.foreignObjects.set("system.adapter.yamaha.0", {
       native: { devices: [], ip: "192.168.1.30", IP: "192.168.1.30" },
     });
     await ctx.i.onReady();
     await flush();
     const native = ctx.i.foreignObjects.get("system.adapter.yamaha.0")?.native as Record<string, unknown>;
-    expect(native.devices).toHaveLength(1);
+    expect(listsOf(ctx.i).entered).toHaveLength(1);
+    expect(native.devices).toBeNull();
     expect(native.ip).toBeNull();
     expect(native.IP).toBeNull();
     const next = nextStart(ctx);
@@ -2351,27 +2468,168 @@ describe("Yamaha migrations", () => {
     expect(next.calls.map(c => c.device.ip)).toEqual(["192.168.1.30"]);
   });
 
-  it("removes a leftover address key next to a filled table, and a deleted device does not come back", async () => {
+  it("a leftover address key next to a filled table goes with it — the table's rows are the devices", async () => {
     const row = { name: "Living room", ip: "192.168.1.10" };
-    const ctx = setup({ devices: [row], ip: "192.168.1.30" });
+    const ctx = setup({ entered: [] });
     ctx.i.foreignObjects.set("system.adapter.yamaha.0", { native: { devices: [row], ip: "192.168.1.30" } });
     await ctx.i.onReady();
     await flush();
     const native = ctx.i.foreignObjects.get("system.adapter.yamaha.0")?.native as Record<string, unknown>;
     expect(native.ip).toBeNull();
-    expect(native.devices).toEqual([row]);
+    expect(native.devices).toBeNull();
+    // A typed row carries its id as its name from now on.
+    expect(listsOf(ctx.i).entered).toEqual([{ id: "Living_room", name: "Living_room", ip: "192.168.1.10" }]);
     const next = nextStart(ctx);
     await next.i.onReady();
     await flush();
-    // The table the next start reads: emptied by a delete, nothing to migrate back.
     expect(next.calls.map(c => c.device.ip)).toEqual(["192.168.1.10"]);
+  });
+
+  // 3.5.0 (krobi 2026-11-05 22:46, Werkbank round 170): the device list leaves the instance settings for the device
+  // objects — a write there restarts the instance, a write of a device object restarts nothing.
+  describe("the device list moves into the device objects (3.5.0)", () => {
+    it("rows with an id keep it; the table wins over what an object already carries, and the object keeps the rest", async () => {
+      const ctx = setup({ entered: [] });
+      ctx.i.objects.set("rx-v685-2b3c", {
+        type: "device",
+        common: { name: "Wohnzimmer" },
+        native: { identity: { serial: "0D6D2B3C", mac: null }, entered: { name: "rx-v685-2b3c", ip: "192.168.1.99" } },
+      });
+      ctx.i.foreignObjects.set("system.adapter.yamaha.0", {
+        native: {
+          devices: [
+            { id: "rx-v685-2b3c", name: "rx-v685-2b3c", ip: "192.168.1.20" },
+            { name: "Küche", ip: "192.168.1.21" },
+          ],
+        },
+      });
+      await ctx.i.onReady();
+      await flush();
+      expect(listsOf(ctx.i).entered).toEqual([
+        { id: "rx-v685-2b3c", name: "rx-v685-2b3c", ip: "192.168.1.20" },
+        { id: "K_che", name: "K_che", ip: "192.168.1.21" },
+      ]);
+      const moved = ctx.i.objects.get("rx-v685-2b3c") as { common: { name: unknown }; native: Record<string, unknown> };
+      expect(moved.common.name).toBe("Wohnzimmer");
+      expect(moved.native.identity).toEqual({ serial: "0D6D2B3C", mac: null });
+    });
+
+    it("an empty table goes too — once, and the next start writes the settings no more", async () => {
+      const ctx = setup({ entered: [] });
+      ctx.i.foreignObjects.set("system.adapter.yamaha.0", { native: { devices: [] } });
+      await ctx.i.onReady();
+      await flush();
+      expect(settingsWrites(ctx)).toHaveLength(1);
+      expect(
+        (ctx.i.foreignObjects.get("system.adapter.yamaha.0")?.native as Record<string, unknown>).devices,
+      ).toBeNull();
+      const next = nextStart(ctx);
+      await next.i.onReady();
+      await flush();
+      expect(settingsWrites(next)).toEqual([]);
+    });
+
+    it("the devices discovered.json remembers move into their objects — not the deleted ones, not a broken id", async () => {
+      mocks.discoveredStore.file = [
+        { id: "rx-v6a-2b3c", ip: "192.168.1.20", identity: { serial: "0A1B2B3C" } },
+        { id: "wx-030-f504", ip: "192.168.1.21" },
+        { id: "info", ip: "192.168.1.22" },
+        { id: "a.b", ip: "192.168.1.23" },
+      ];
+      mocks.discoveredStore.excluded = [{ id: "wx-030-f504", ip: "192.168.1.21" }];
+      const ctx = setup({ entered: [] });
+      ctx.i.foreignObjects.set("system.adapter.yamaha.0", { native: { devices: [] } });
+      await ctx.i.onReady();
+      await flush();
+      expect(foundOf(ctx.i)).toEqual([{ id: "rx-v6a-2b3c", ip: "192.168.1.20", identity: { serial: "0A1B2B3C" } }]);
+      // The file is read once and never written again: a return to 3.3.0 still finds it.
+      expect(readDiscovered).toHaveBeenCalledTimes(1);
+      const next = nextStart(ctx);
+      await next.i.onReady();
+      await flush();
+      expect(readDiscovered).toHaveBeenCalledTimes(1);
+      expect(next.calls.map(c => c.device.id)).toEqual(["rx-v6a-2b3c"]);
+    });
+
+    it("a discovered.json that cannot be read keeps the list in the settings, and no device tree goes", async () => {
+      mocks.discoveredStore.fileUnreadable = true;
+      const ctx = setup({ entered: [] });
+      ctx.i.objects.set("wx-030-f504", { type: "device", common: {}, native: {} });
+      ctx.i.objects.set("wx-030-f504.volume", { type: "state", common: {}, native: {} });
+      ctx.i.foreignObjects.set("system.adapter.yamaha.0", {
+        native: { devices: [{ name: "Living room", ip: "192.168.1.10" }] },
+      });
+      await ctx.i.onReady();
+      await flush();
+      expect(ctx.i.log.warn).toHaveBeenCalledWith(expect.stringContaining("discovered.json cannot be read"));
+      expect(settingsWrites(ctx)).toEqual([]);
+      expect(ctx.i.objects.has("wx-030-f504.volume")).toBe(true);
+      // The rows stand in their objects already and run; the next start moves the rest.
+      expect(ctx.calls.map(c => c.device.id)).toEqual(["Living_room"]);
+    });
+
+    it("an exclusion list that cannot be read keeps the list in the settings", async () => {
+      mocks.discoveredStore.file = [{ id: "rx-v6a-2b3c", ip: "192.168.1.20" }];
+      mocks.discoveredStore.excludedUnreadable = true;
+      const ctx = setup({ entered: [] });
+      ctx.i.foreignObjects.set("system.adapter.yamaha.0", { native: { devices: [] } });
+      await ctx.i.onReady();
+      await flush();
+      // A remembered device may be one the user deleted — it is not taken over blind.
+      expect(foundOf(ctx.i)).toEqual([]);
+      expect(settingsWrites(ctx)).toEqual([]);
+    });
+
+    it("a settings page saved after a delete on the card does not bring the device back", async () => {
+      // Deleted on its card after the move: the exclusion names it and its tree is gone. A settings page opened before
+      // the move saves the old list back.
+      mocks.discoveredStore.excluded = [{ id: "rx-v685-2b3c", ip: "192.168.1.20", identity: { serial: "0D6D2B3C" } }];
+      // A typed row 3.3.0 ran past an exclusion it could not lift: its tree stands, it moves in.
+      mocks.discoveredStore.ignored = ["rx-v473"];
+      const ctx = setup({ entered: [] });
+      ctx.i.objects.set("rx-v473", { type: "device", common: { name: "rx-v473" }, native: {} });
+      ctx.i.foreignObjects.set("system.adapter.yamaha.0", {
+        native: {
+          devices: [
+            { id: "rx-v685-2b3c", name: "rx-v685-2b3c", ip: "192.168.1.20" },
+            { id: "rx-v473", name: "rx-v473", ip: "192.168.1.30" },
+          ],
+        },
+      });
+      await ctx.i.onReady();
+      await flush();
+      expect(ctx.i.objects.has("rx-v685-2b3c")).toBe(false);
+      expect(listsOf(ctx.i).entered).toEqual([{ id: "rx-v473", name: "rx-v473", ip: "192.168.1.30" }]);
+      expect(settingsWrites(ctx)).toHaveLength(1);
+      const next = nextStart(ctx);
+      await next.i.onReady();
+      await flush();
+      expect(next.calls.map(c => c.device.id)).toEqual(["rx-v473"]);
+    });
+
+    it("a device object that cannot be written keeps the list in the settings — the next start moves it again", async () => {
+      const ctx = setup({ entered: [] });
+      ctx.i.extendObjectFail = new Error("objects db read-only");
+      ctx.i.foreignObjects.set("system.adapter.yamaha.0", {
+        native: { devices: [{ name: "Living room", ip: "192.168.1.10" }] },
+      });
+      await ctx.i.onReady();
+      await flush();
+      expect(ctx.i.log.warn).toHaveBeenCalledWith(
+        expect.stringContaining("Living_room: could not move into its device object (objects db read-only)"),
+      );
+      expect(settingsWrites(ctx)).toEqual([]);
+      const next = nextStart(ctx);
+      await next.i.onReady();
+      await flush();
+      expect(listsOf(next.i).entered).toEqual([{ id: "Living_room", name: "Living_room", ip: "192.168.1.10" }]);
+      expect(settingsWrites(next)).toHaveLength(1);
+    });
   });
 
   it("folds the removed zones toggle into the multiroom group", async () => {
     const ctx = setup({ group_zones: true, group_multiroom: false });
-    ctx.i.foreignObjects.set("system.adapter.yamaha.0", {
-      native: { devices: ctx.i.config.devices, group_zones: true, group_multiroom: false },
-    });
+    ctx.i.foreignObjects.set("system.adapter.yamaha.0", { native: { group_zones: true, group_multiroom: false } });
     await ctx.i.onReady();
     await flush();
     // Users who had zones on but multiroom off would otherwise lose every zone
@@ -2385,7 +2643,7 @@ describe("Yamaha migrations", () => {
   });
 
   it("puts every settings change of one start into one write", async () => {
-    const ctx = setup({ devices: [], ip: "192.168.1.30", group_zones: true, group_multiroom: false });
+    const ctx = setup({ entered: [], group_zones: true, group_multiroom: false });
     ctx.i.foreignObjects.set("system.adapter.yamaha.0", {
       native: { devices: [], ip: "192.168.1.30", group_zones: true, group_multiroom: false, intervall: 30 },
     });
@@ -2396,7 +2654,7 @@ describe("Yamaha migrations", () => {
     ).extendForeignObjectAsync.mock.calls.filter(call => call[0] === "system.adapter.yamaha.0");
     expect(writes).toHaveLength(1);
     expect(ctx.i.foreignObjects.get("system.adapter.yamaha.0")?.native).toMatchObject({
-      devices: [{ name: "192.168.1.30", ip: "192.168.1.30" }],
+      devices: null,
       ip: null,
       group_multiroom: true,
       group_zones: null,
@@ -2451,6 +2709,101 @@ describe("Yamaha migrations", () => {
   });
 });
 
+// 3.5.0 (krobi 2026-11-05 22:46, Werkbank round 170): the device manager writes the device objects, and writing one
+// restarts nothing — the running set follows the list on its own.
+describe("the running set follows the device list the device manager writes (3.5.0)", () => {
+  /**
+   * The writes of the instance object — each one restarts the instance (js-controller 7.2.2).
+   *
+   * @param ctx the start
+   * @returns the writes
+   */
+  const settingsWrites = (ctx: Ctx): unknown[][] =>
+    (
+      ctx.i as unknown as { extendForeignObjectAsync: ReturnType<typeof vi.fn> }
+    ).extendForeignObjectAsync.mock.calls.filter(call => call[0] === "system.adapter.yamaha.0");
+
+  it("a device added in the card starts at once — no settings write, no restart", async () => {
+    const ctx = setup();
+    await ctx.i.onReady();
+    await flush();
+    seedEntered(ctx.i, [{ name: "Kitchen", ip: "192.168.1.11" }]);
+    await ctx.i.deviceListChanged(["Kitchen"]);
+    await flush();
+    expect(ctx.calls.map(c => c.device.id)).toEqual(["Living_room", "Kitchen"]);
+    expect(settingsWrites(ctx)).toEqual([]);
+    expect(ctx.i.restart).not.toHaveBeenCalled();
+  });
+
+  it("a device whose address the card changed reconnects there", async () => {
+    const ctx = setup();
+    await ctx.i.onReady();
+    await flush();
+    seedEntered(ctx.i, [{ name: "Living room", ip: "192.168.1.20" }]);
+    await ctx.i.deviceListChanged();
+    await flush();
+    expect(ctx.calls.at(-1)?.device).toMatchObject({ id: "Living_room", ip: "192.168.1.20" });
+    expect(ctx.i.deviceRecords.get("Living_room")?.ip).toBe("192.168.1.20");
+    expect(ctx.i.knownDeviceIps.has("192.168.1.10")).toBe(false);
+    expect(ctx.i.log.info).toHaveBeenCalledWith(
+      "Living_room: address changed from 192.168.1.10 to 192.168.1.20 — reconnecting it there",
+    );
+  });
+
+  // Y-27: under "mixed" the search runs while no device is entered by hand — the list decides it, now at runtime too.
+  it("the search turns on when the last entered device goes, and off again when one is entered", async () => {
+    mocks.found = [{ id: "rx-v6a-2b3c", ip: "192.168.1.30" }];
+    const ctx = setup();
+    await ctx.i.onReady();
+    await flush();
+    expect(ctx.calls.map(c => c.device.id)).toEqual(["Living_room"]);
+    // The card deletes the entered device: the search turns on, and the remembered device starts.
+    await ctx.i.removeDevice("Living_room");
+    await ctx.i.deviceListChanged();
+    await flush();
+    expect(ctx.calls.map(c => c.device.id)).toEqual(["Living_room", "rx-v6a-2b3c"]);
+    expect(mocks.listeners).toHaveLength(1);
+    expect(mocks.discoverYamaha).toHaveBeenCalled();
+    // One entered again: the search turns off, the found device stops — its objects stay.
+    seedEntered(ctx.i, [{ name: "Kitchen", ip: "192.168.1.11" }]);
+    await ctx.i.deviceListChanged(["Kitchen"]);
+    await flush();
+    expect(mocks.listeners[0].close).toHaveBeenCalled();
+    expect([...ctx.i.deviceRecords.keys()]).toEqual(["Kitchen"]);
+    expect(ctx.i.objects.has("rx-v6a-2b3c")).toBe(true);
+    expect(foundOf(ctx.i).map(record => record.id)).toEqual(["rx-v6a-2b3c"]);
+  });
+
+  it("a change the card makes while the start is still on its way is followed at the end of the start", async () => {
+    const ctx = setup();
+    const subscribe = (ctx.i as unknown as { subscribeStatesAsync: ReturnType<typeof vi.fn> }).subscribeStatesAsync;
+    const real = subscribe.getMockImplementation() as (pattern: string) => Promise<void>;
+    // After the start read the list, before its devices run: the card adds one.
+    subscribe.mockImplementationOnce((pattern: string) => {
+      seedEntered(ctx.i, [{ name: "Kitchen", ip: "192.168.1.11" }]);
+      void ctx.i.deviceListChanged(["Kitchen"]);
+      return real(pattern);
+    });
+    await ctx.i.onReady();
+    await flush();
+    expect(ctx.calls.map(c => c.device.id)).toEqual(["Living_room", "Kitchen"]);
+  });
+
+  it("a tree that cannot be deleted is said, and the delete reports it", async () => {
+    const ctx = setup();
+    await ctx.i.onReady();
+    await flush();
+    (ctx.i as unknown as { delObjectAsync: ReturnType<typeof vi.fn> }).delObjectAsync.mockRejectedValueOnce(
+      new Error("objects db read-only"),
+    );
+    await expect(ctx.i.removeDevice("Living_room")).resolves.toBe(false);
+    expect(ctx.i.log.warn).toHaveBeenCalledWith(
+      expect.stringContaining('could not remove the object tree of "Living_room" (objects db read-only)'),
+    );
+    expect(listsOf(ctx.i).entered.map(row => row.id)).toEqual(["Living_room"]);
+  });
+});
+
 describe("Yamaha stale-object cleanup", () => {
   it("removes the tree of a device that is no longer configured", async () => {
     const ctx = setup();
@@ -2463,13 +2816,13 @@ describe("Yamaha stale-object cleanup", () => {
     expect(ctx.i.log.debug).toHaveBeenCalledWith(expect.stringContaining("from a previous configuration"));
   });
 
-  // An unreadable store is no proof a remembered device is gone (2026-10-02): readDiscovered gave [] on
-  // any failure, and the cleanup then deleted the whole tree of every found device that did not run.
-  it("deletes no device tree when the discovery store cannot be read", async () => {
-    mocks.discoveredStore.unreadable = true;
+  // An unreadable list is no proof a remembered device is gone (2026-10-02): the store once read as empty on any
+  // failure, and the cleanup then deleted the whole tree of every found device that did not run.
+  it("deletes no device tree when the device objects cannot be read", async () => {
     const ctx = setup();
-    ctx.i.objects.set("Found_one", { type: "device", common: {}, native: {} });
+    ctx.i.objects.set("Found_one", { type: "device", common: {}, native: { found: { ip: "192.168.1.99" } } });
     ctx.i.objects.set("Found_one.volume", { type: "state", common: {}, native: {} });
+    ctx.i.getDevicesAsync.mockRejectedValue(new Error("objects db timeout"));
     await ctx.i.onReady();
     await flush();
     expect(ctx.i.objects.has("Found_one.volume")).toBe(true);
@@ -2478,28 +2831,28 @@ describe("Yamaha stale-object cleanup", () => {
   // Review 2026-10-05, A2 (proof test store-guard-chain): with the table empty the start search read the broken store as
   // empty and WROTE its finds over it before the guard read it — the guard then saw a readable store, and the device in
   // deep standby lost its tree in the same start.
-  it("a store that cannot be read is not written over by the start search, and no remembered tree goes", async () => {
-    mocks.discoveredStore.unreadable = true;
+  it("found devices that cannot be read are not written over by the start search, and no remembered tree goes", async () => {
     mocks.discoverYamaha.mockResolvedValue([
       { ip: "10.0.0.5", name: "Wohnzimmer", model: "RX-V6A", identity: { serial: "0A1B2B3C" } },
     ]);
-    const ctx = setup({ devices: [] });
-    ctx.i.objects.set("wx-030-f504", { type: "device", common: {}, native: {} });
+    const ctx = setup({ entered: [] });
+    ctx.i.objects.set("wx-030-f504", { type: "device", common: {}, native: { found: { ip: "10.0.0.9" } } });
     ctx.i.objects.set("wx-030-f504.volume", { type: "state", common: {}, native: {} });
+    ctx.i.getDevicesAsync.mockRejectedValue(new Error("objects db timeout"));
     await ctx.i.onReady();
     await flush();
-    expect(writeDiscovered).not.toHaveBeenCalled();
+    expect(foundOf(ctx.i)).toEqual([{ id: "wx-030-f504", ip: "10.0.0.9" }]);
     expect(ctx.i.objects.has("wx-030-f504.volume")).toBe(true);
-    // The find runs all the same — it is only not remembered until the store reads again.
+    // The find runs all the same — it is only not remembered until the objects read again.
     expect(ctx.calls.map(c => c.device.ip)).toEqual(["10.0.0.5"]);
-    expect(ctx.i.log.warn).toHaveBeenCalledWith(expect.stringContaining("discovered.json cannot be read"));
+    expect(ctx.i.log.warn).toHaveBeenCalledWith(expect.stringContaining("the found devices' objects cannot be read"));
   });
 
-  it("while the store cannot be read, a later search does not start a running found device a second time", async () => {
-    mocks.discoveredStore.unreadable = true;
+  it("while the found devices cannot be read, a later search does not start a running found device a second time", async () => {
     const find = { ip: "10.0.0.5", name: "Wohnzimmer", model: "RX-V6A", identity: { serial: "0A1B2B3C" } };
     mocks.discoverYamaha.mockResolvedValue([find]);
-    const ctx = setup({ devices: [] });
+    const ctx = setup({ entered: [] });
+    ctx.i.getDevicesAsync.mockRejectedValue(new Error("objects db timeout"));
     await ctx.i.onReady();
     await flush();
     await ctx.i.discoverAdditionalDevices(ctx.i.pushReceiver);
@@ -2511,7 +2864,7 @@ describe("Yamaha stale-object cleanup", () => {
   // Review 2026-10-05, A31 (proof test REVIEW I): the exclusion filter ran on the automatic path only — with the search
   // off, a deleted device a failed store write left behind was listed idle and kept its tree.
   it("a deleted device a failed write left in the store is neither idle nor kept when the search is off", async () => {
-    mocks.discoveredStore.devices = [{ id: "deleted-one", ip: "192.168.1.40" }];
+    mocks.found = [{ id: "deleted-one", ip: "192.168.1.40" }];
     mocks.discoveredStore.excluded = [{ id: "deleted-one", ip: "192.168.1.40" }];
     const ctx = setup({ discovery: "never" });
     ctx.i.objects.set("deleted-one", { type: "device", common: {}, native: {} });
@@ -2522,21 +2875,21 @@ describe("Yamaha stale-object cleanup", () => {
     expect(lines.some(line => line.includes("stay idle"))).toBe(false);
     expect(ctx.i.objects.has("deleted-one")).toBe(false);
     // And the store is brought back in step, whatever the search mode.
-    expect(mocks.discoveredStore.devices).toEqual([]);
+    expect(foundOf(ctx.i)).toEqual([]);
   });
 
   // Review 2026-10-05, A28: with excluded.json unreadable every earlier delete is unknown — a new find may be one of them.
   it("while the exclusion list cannot be read, the search takes no new device — a remembered one still moves", async () => {
-    mocks.discoveredStore.devices = [{ id: "RX-V685", ip: "192.168.1.20" }];
+    mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
     mocks.discoveredStore.excludedUnreadable = true;
     mocks.discoverYamaha.mockResolvedValue([
       { ip: "192.168.1.25", name: "RX-V685" },
       { ip: "192.168.1.30", name: "WX-030" },
     ]);
-    const ctx = setup({ devices: [] });
+    const ctx = setup({ entered: [] });
     await ctx.i.onReady();
     await flush();
-    expect(mocks.discoveredStore.devices).toEqual([{ id: "RX-V685", ip: "192.168.1.25" }]);
+    expect(foundOf(ctx.i)).toEqual([{ id: "RX-V685", ip: "192.168.1.25" }]);
     expect(ctx.calls.map(c => c.device.ip)).toEqual(["192.168.1.20", "192.168.1.25"]);
     expect(ctx.i.log.warn).toHaveBeenCalledWith(expect.stringContaining("excluded.json cannot be read"));
   });
@@ -2544,7 +2897,7 @@ describe("Yamaha stale-object cleanup", () => {
   // A found device whose address a typed row took over does not run (the typed row owns the address), but it
   // is in the store — it is not gone, and its tree stays.
   it("keeps the tree of a found device whose address a typed row took over", async () => {
-    mocks.discoveredStore.devices = [{ id: "Found_one", ip: "192.168.1.10" }];
+    mocks.found = [{ id: "Found_one", ip: "192.168.1.10" }];
     const ctx = setup({ discovery: "always" });
     ctx.i.objects.set("Found_one", { type: "device", common: {}, native: {} });
     ctx.i.objects.set("Found_one.volume", { type: "state", common: {}, native: {} });
@@ -2557,7 +2910,7 @@ describe("Yamaha stale-object cleanup", () => {
   // consulted when the run decided what to delete. With the default search setting the first
   // hand-entered receiver silently took every found device's tree with it.
   it("keeps the tree of a remembered device that this run does not start, and says why", async () => {
-    mocks.discoveredStore.devices = [{ id: "Found_one", ip: "192.168.1.99" }];
+    mocks.found = [{ id: "Found_one", ip: "192.168.1.99" }];
     const ctx = setup(); // one typed device + search "Automatic" => the search does not run
     ctx.i.objects.set("Found_one", { type: "device", common: {}, native: {} });
     ctx.i.objects.set("Found_one.volume", { type: "state", common: {}, native: {} });
@@ -2569,7 +2922,7 @@ describe("Yamaha stale-object cleanup", () => {
   });
 
   it("stamps the idle device disconnected instead of leaving last run's green", async () => {
-    mocks.discoveredStore.devices = [{ id: "Found_one", ip: "192.168.1.99" }];
+    mocks.found = [{ id: "Found_one", ip: "192.168.1.99" }];
     const ctx = setup();
     for (const id of ["Found_one.info.connection", "Found_one.info.transports.ynca"]) {
       ctx.i.objects.set(id, { type: "state", common: {}, native: {} });
@@ -2582,7 +2935,7 @@ describe("Yamaha stale-object cleanup", () => {
   });
 
   it("creates nothing for an idle device whose tree is already gone", async () => {
-    mocks.discoveredStore.devices = [{ id: "Found_one", ip: "192.168.1.99" }];
+    mocks.found = [{ id: "Found_one", ip: "192.168.1.99" }];
     const ctx = setup();
     await ctx.i.onReady();
     await flush();
@@ -2592,7 +2945,7 @@ describe("Yamaha stale-object cleanup", () => {
   });
 
   it("reports the idle devices as a fact, not a problem, when the search is off on purpose", async () => {
-    mocks.discoveredStore.devices = [{ id: "Found_one", ip: "192.168.1.99" }];
+    mocks.found = [{ id: "Found_one", ip: "192.168.1.99" }];
     const ctx = setup({ discovery: "never" });
     ctx.i.objects.set("Found_one.volume", { type: "state", common: {}, native: {} });
     await ctx.i.onReady();
@@ -2606,7 +2959,7 @@ describe("Yamaha stale-object cleanup", () => {
   // so neither the rename cleanup nor a switched-off datapoint group may reach into its tree —
   // whatever is in there is settled the next time the device actually runs.
   it("leaves an idle device's tree completely untouched, renamed leftovers included", async () => {
-    mocks.discoveredStore.devices = [{ id: "Found_one", ip: "192.168.1.99" }];
+    mocks.found = [{ id: "Found_one", ip: "192.168.1.99" }];
     const ctx = setup({ group_multiroom: false });
     ctx.i.objects.set("Found_one.actualVolume", { type: "state", common: {}, native: {} });
     ctx.i.objects.set("Found_one.multiroom.group.name", { type: "state", common: {}, native: {} });
@@ -2617,7 +2970,7 @@ describe("Yamaha stale-object cleanup", () => {
   });
 
   it("deletes the tree of a device the user removed on its card", async () => {
-    mocks.discoveredStore.devices = []; // the delete took the record out of the store
+    mocks.found = []; // the delete took the record out of the store
     const ctx = setup();
     ctx.i.objects.set("Found_one", { type: "device", common: {}, native: {} });
     ctx.i.objects.set("Found_one.volume", { type: "state", common: {}, native: {} });
@@ -2627,7 +2980,7 @@ describe("Yamaha stale-object cleanup", () => {
   });
 
   it("keeps a configured device's tree even before it connects", async () => {
-    const ctx = setup({ devices: [{ name: "Living room", ip: "192.168.1.10" }] }, { failIds: ["Living room"] });
+    const ctx = setup({ entered: [{ name: "Living room", ip: "192.168.1.10" }] }, { failIds: ["Living room"] });
     ctx.i.objects.set("Living_room.main.power", { type: "state", common: {}, native: {} });
     await ctx.i.onReady();
     await flush();
@@ -3257,22 +3610,25 @@ describe("Yamaha volume as 0…100 % (the one switch)", () => {
 
   /**
    * Percent on for every device, the way an instance upgraded from 2.8.0 arrives: the switch is
-   * on the INSTANCE object, and each device inherits it the first time it is set up.
+   * on the INSTANCE object; the first start writes it down at every device object and drops it (one
+   * settings write, the start ends) — the start after it is the one that runs the devices.
    *
    * @param config extra native config fields for this run
-   * @returns the prepared context
+   * @returns the start after the hand-over, not yet run
    */
-  function percentFromUpgrade(config: Record<string, unknown> = {}): Ctx {
-    const ctx = setup(config);
-    ctx.i.foreignObjects.set("system.adapter.yamaha.0", { native: { volumeAsPercent: true } });
-    return ctx;
+  async function percentFromUpgrade(config: Record<string, unknown> = {}): Promise<Ctx> {
+    const first = setup(config);
+    first.i.foreignObjects.set("system.adapter.yamaha.0", { native: { volumeAsPercent: true } });
+    await first.i.onReady();
+    await flush();
+    return nextStart(first);
   }
 
   // The switch is per DEVICE since 2.9.0, and it reaches every zone of that device — one that
   // reached only the main zone would rebuild the mixed tree 2.8.0 removed.
   it("reaches every zone of every device", async () => {
-    const ctx = percentFromUpgrade({
-      devices: [
+    const ctx = await percentFromUpgrade({
+      entered: [
         { name: "Living room", ip: "192.168.1.10" },
         { name: "Kitchen", ip: "192.168.1.11" },
       ],
@@ -3329,8 +3685,7 @@ describe("Yamaha volume as 0…100 % (the one switch)", () => {
   });
 
   it("converts a device report into percent and a user write back", async () => {
-    const ctx = setup();
-    ctx.i.foreignObjects.set("system.adapter.yamaha.0", { native: { volumeAsPercent: true } });
+    const ctx = await percentFromUpgrade();
     await ctx.i.onReady();
     await flush();
     const deps = ctx.calls[0].deps;
@@ -3351,7 +3706,7 @@ describe("Yamaha volume as 0…100 % (the one switch)", () => {
   // A VIS input or MQTT hands the number over as TEXT. Passed on unconverted, "50" reached a
   // MusicCast speaker as its raw step 50 — 83 % of a 0…60 scale (audit 2026-09-24, D1).
   it("converts a number written as text like the number, and drops what is no number", async () => {
-    const ctx = percentFromUpgrade();
+    const ctx = await percentFromUpgrade();
     await ctx.i.onReady();
     await flush();
     const upsert = ctx.calls[0].deps.upsertObject as (id: string, def: unknown) => Promise<void>;
@@ -3367,7 +3722,7 @@ describe("Yamaha volume as 0…100 % (the one switch)", () => {
   // ACKED change. Converting that one too would read the percent as decibels and walk the value
   // down the scale on every single poll.
   it("does not convert its own acked echo", async () => {
-    const ctx = percentFromUpgrade();
+    const ctx = await percentFromUpgrade();
     await ctx.i.onReady();
     await flush();
     const upsert = ctx.calls[0].deps.upsertObject as (id: string, def: unknown) => Promise<void>;
@@ -3379,7 +3734,7 @@ describe("Yamaha volume as 0…100 % (the one switch)", () => {
 
   // Every other datapoint carrying "volume" is a different quantity on a different scale.
   it("touches no other volume-named datapoint", async () => {
-    const ctx = percentFromUpgrade();
+    const ctx = await percentFromUpgrade();
     await ctx.i.onReady();
     await flush();
     const deps = ctx.calls[0].deps;
@@ -3398,7 +3753,7 @@ describe("Yamaha volume as 0…100 % (the one switch)", () => {
   // converting against ends the current definition no longer carries would be a number the
   // datapoint does not claim.
   it("forgets a scale the datapoint no longer declares", async () => {
-    const ctx = percentFromUpgrade();
+    const ctx = await percentFromUpgrade();
     await ctx.i.onReady();
     await flush();
     const deps = ctx.calls[0].deps;
@@ -3417,7 +3772,7 @@ describe("Yamaha volume as 0…100 % (the one switch)", () => {
   // A range the device never declared gives percent nothing to mean. The datapoint keeps the
   // device's own scale rather than carrying a number derived from invented ends.
   it("keeps the device's scale where no range is declared", async () => {
-    const ctx = percentFromUpgrade();
+    const ctx = await percentFromUpgrade();
     await ctx.i.onReady();
     await flush();
     const deps = ctx.calls[0].deps;
@@ -3436,9 +3791,9 @@ describe("Yamaha search warnings and the remembered model (audit 2026-09-24, A15
   // Repeated every five minutes while a device is offline: said once, then only at debug.
   it("warns about a find at a taken address once, then at debug", async () => {
     // Another receiver answering at the address a remembered one holds: its find is skipped, and said so.
-    mocks.discoveredStore.devices = [{ id: "Living", ip: "192.168.1.10", identity: { serial: "0A0A0A0A" } }];
+    mocks.found = [{ id: "Living", ip: "192.168.1.10", identity: { serial: "0A0A0A0A" } }];
     mocks.discoverYamaha.mockResolvedValue([{ ip: "192.168.1.10", name: "Living", identity: { serial: "0E897553" } }]);
-    const ctx = setup({ devices: [] });
+    const ctx = setup({ entered: [] });
     await ctx.i.onReady();
     await flush();
     await ctx.i.discoverAdditionalDevices(ctx.i.pushReceiver);
@@ -3451,7 +3806,7 @@ describe("Yamaha search warnings and the remembered model (audit 2026-09-24, A15
   // A discovery-schema bump empties the capability profile; the model the orphan match needs stays
   // in native.model next to the identity.
   it("remembers the model from native.model when the profile is empty", async () => {
-    const ctx = setup({ devices: [{ name: "192.168.1.10", ip: "192.168.1.10" }] });
+    const ctx = setup({ entered: [{ name: "192.168.1.10", ip: "192.168.1.10" }] });
     ctx.i.objects.set("192_168_1_10", { type: "device", common: {}, native: { model: "RX-V685" } });
     await ctx.i.onReady();
     await flush();
@@ -3459,7 +3814,7 @@ describe("Yamaha search warnings and the remembered model (audit 2026-09-24, A15
   });
 
   it("stores a reported model in native.model", async () => {
-    const ctx = setup({ devices: [{ name: "Living room", ip: "192.168.1.10" }] });
+    const ctx = setup({ entered: [{ name: "Living room", ip: "192.168.1.10" }] });
     await ctx.i.onReady();
     await flush();
     (ctx.calls[0].deps.setStateAck as (id: string, value: unknown) => void)("Living_room.info.model", "RX-A2070");
@@ -3475,7 +3830,7 @@ describe("Yamaha written definitions per device (audit 2026-09-24, A14)", () => 
   // Shared across connection attempts, so a device that comes back writes only what changed —
   // and forgotten on every delete, or an object built again after a purge would be skipped.
   it("hands every attempt of a device the same map and forgets it when an object of the device is deleted", async () => {
-    const ctx = setup({ devices: [{ name: "Living room", ip: "192.168.1.10" }] });
+    const ctx = setup({ entered: [{ name: "Living room", ip: "192.168.1.10" }] });
     await ctx.i.onReady();
     await flush();
     const map = ctx.calls[0].deps.writtenObjects as unknown as Map<string, string>;
@@ -3689,7 +4044,7 @@ describe("Yamaha transport plumbing", () => {
 
   it("hands the attempt the shared push receiver and the other devices' IPs", async () => {
     const ctx = setup({
-      devices: [
+      entered: [
         { name: "A", ip: "192.168.1.10" },
         { name: "B", ip: "192.168.1.11" },
       ],
@@ -3796,7 +4151,7 @@ describe("Yamaha transport plumbing", () => {
 describe("Yamaha state changes", () => {
   it("routes a write to the addressed device only", async () => {
     const ctx = setup({
-      devices: [
+      entered: [
         { name: "A", ip: "192.168.1.10" },
         { name: "B", ip: "192.168.1.11" },
       ],
@@ -3823,7 +4178,7 @@ describe("Yamaha state changes", () => {
   });
 
   it("does not throw for a write before anything connected — and routes it nowhere", () => {
-    const ctx = setup({ devices: [] });
+    const ctx = setup({ entered: [] });
     expect(() => ctx.i.onStateChange("yamaha.0.x.y.z", { val: 1, ack: false })).not.toThrow();
     // No supervisor exists for "x": nothing is dispatched, and nothing is logged about it either
     // (the supervisor's own "device offline" line needs a supervisor to say it).
@@ -3836,7 +4191,7 @@ describe("Yamaha state changes", () => {
 describe("Yamaha onUnload", () => {
   it("closes the push receiver and every connection, and always calls back", async () => {
     const ctx = setup({
-      devices: [
+      entered: [
         { name: "A", ip: "192.168.1.10" },
         { name: "B", ip: "192.168.1.11" },
       ],
@@ -3855,7 +4210,7 @@ describe("Yamaha onUnload", () => {
 
   it("takes every device marker and the overview down, callback last", async () => {
     const ctx = setup({
-      devices: [
+      entered: [
         { name: "A", ip: "192.168.1.10" },
         { name: "B", ip: "192.168.1.11" },
       ],
@@ -3903,7 +4258,7 @@ describe("Yamaha device overview", () => {
   it("counts the devices and how many are connected, in the same round as the single markers", async () => {
     const ctx = setup(
       {
-        devices: [
+        entered: [
           { name: "A", ip: "192.168.1.10" },
           { name: "B", ip: "192.168.1.11" },
         ],
@@ -3925,7 +4280,7 @@ describe("Yamaha device overview", () => {
   it("marks a device that never answers as disconnected at startup", async () => {
     // ioBroker keeps the last value forever: without the startup stamp a device that was
     // connected before a crash stays green for good while it never answers again.
-    const ctx = setup({ devices: [{ name: "A", ip: "192.168.1.10" }] }, { failIds: ["A"] });
+    const ctx = setup({ entered: [{ name: "A", ip: "192.168.1.10" }] }, { failIds: ["A"] });
     ctx.i.states.set("A.info.connection", { val: true, ack: true });
 
     await ctx.i.onReady();
@@ -3975,7 +4330,7 @@ describe("Yamaha SSDP search", () => {
       fetchUrl = d.fetch;
       return Promise.resolve([]);
     });
-    const ctx = setup({ devices: [], ...config });
+    const ctx = setup({ entered: [], ...config });
     await ctx.i.onReady();
     await flush();
     return { ctx, search, fetch: fetchUrl };
@@ -4144,7 +4499,7 @@ describe("Yamaha description fetch", () => {
       fetchUrl = (deps as { fetch: typeof fetchUrl }).fetch;
       return Promise.resolve([]);
     });
-    const ctx = setup({ devices: [] });
+    const ctx = setup({ entered: [] });
     await ctx.i.onReady();
     await flush();
     return fetchUrl;
@@ -4281,7 +4636,7 @@ describe("Yamaha removes what a device no longer has only when its read-in compl
 
   it("the completion touches no other device's tree", async () => {
     const ctx = setup({
-      devices: [
+      entered: [
         { name: "Living room", ip: "192.168.1.10" },
         { name: "Attic", ip: "192.168.1.11" },
       ],
@@ -4384,7 +4739,7 @@ describe("Yamaha protocol flags at start and stop (audit 2026-09-02)", () => {
     // next to a red connection dot, for good if the device never answers again. The attempt
     // here never answers — so the reset must come from the start itself, not from the
     // disconnect path a failed attempt would take.
-    const ctx = setup({ devices: [{ name: "A", ip: "192.168.1.10" }] }, { hangIds: ["A"] });
+    const ctx = setup({ entered: [{ name: "A", ip: "192.168.1.10" }] }, { hangIds: ["A"] });
     ctx.i.states.set("A.info.transports.ynca", { val: true, ack: true });
     ctx.i.states.set("A.info.transports.yxc", { val: true, ack: true });
     await ctx.i.onReady();
@@ -4513,14 +4868,13 @@ describe("Yamaha start and stop overlapping (review 2026-10-05, A12/A29/A57)", (
   });
 
   it("a search asked for while the adapter stops opens no socket and fetches nothing", async () => {
-    const ctx = setup();
+    const ctx = setup({ entered: [] });
     let search: ((target: string, ms: number) => Promise<unknown[]>) | undefined;
     let fetch: ((url: string) => Promise<string>) | undefined;
     mocks.discoverYamaha.mockImplementation((deps: unknown) => {
       ({ search, fetch } = deps as { search: typeof search; fetch: typeof fetch });
       return Promise.resolve([]);
     });
-    ctx.i.config = { devices: [] };
     await ctx.i.onReady();
     await flush();
     ctx.i.onUnload(() => undefined);
@@ -4533,7 +4887,7 @@ describe("Yamaha start and stop overlapping (review 2026-10-05, A12/A29/A57)", (
   // Proof test REVIEW B: a device deleted while the start loop had not reached it yet was set up again — header back,
   // counted in the overview.
   it("a device deleted before the start loop reaches it is not set up again", async () => {
-    mocks.discoveredStore.devices = [{ id: "found-one", ip: "192.168.1.20" }];
+    mocks.found = [{ id: "found-one", ip: "192.168.1.20" }];
     const ctx = setup({ discovery: "always" });
     let deleted = false;
     // The user deletes the found card while the first (table) device's header is being written.
@@ -4565,7 +4919,7 @@ describe("Yamaha start and stop overlapping (review 2026-10-05, A12/A29/A57)", (
         identity: { serial: "0A1B2B3C", mac: "00A0DE0A1B2C" },
       },
     ]);
-    const ctx = setup({ devices: [] });
+    const ctx = setup({ entered: [] });
     await ctx.i.onReady();
     await flush();
     expect(mocks.discoverYamaha).toHaveBeenCalledTimes(1);
@@ -4575,10 +4929,10 @@ describe("Yamaha start and stop overlapping (review 2026-10-05, A12/A29/A57)", (
 
 describe("Yamaha teardown races (audit 2026-09-02)", () => {
   it("does not start a device the background search hands over after unload", async () => {
-    mocks.discoveredStore.devices = [{ id: "RX-V685", ip: "192.168.1.20" }];
+    mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
     let release: (found: Array<{ ip: string; name: string }>) => void = () => undefined;
     mocks.discoverYamaha.mockImplementation(() => new Promise(resolve => (release = resolve)));
-    const ctx = setup({ devices: [] });
+    const ctx = setup({ entered: [] });
     await ctx.i.onReady();
     expect(ctx.calls.map(c => c.device.ip)).toEqual(["192.168.1.20"]);
     ctx.i.onUnload(vi.fn());
@@ -4597,7 +4951,7 @@ describe("Yamaha teardown races (audit 2026-09-02)", () => {
     // came up afterwards on a dead instance, with no onUnload left to close them.
     let release: (found: Array<{ ip: string; name: string }>) => void = () => undefined;
     mocks.discoverYamaha.mockImplementation(() => new Promise(resolve => (release = resolve)));
-    const ctx = setup({ devices: [] });
+    const ctx = setup({ entered: [] });
     const ready = ctx.i.onReady();
     await flush();
     ctx.i.onUnload(vi.fn());
@@ -4778,13 +5132,13 @@ describe("per-device memory and the discovery schema (2.6.0)", () => {
   });
 
   it("removeDevice takes the device's profile out of the profile file — the others stay", async () => {
-    mocks.discoveredStore.devices = [{ id: "RX-V685", ip: "192.168.1.20" }];
+    mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
     const other = { schema: DISCOVERY_SCHEMA, memory: { xmlModel: "RX-V6A" } };
     writeFileSync(
       join(dataDirs.dir, "profiles.json"),
       JSON.stringify({ "RX-V685": { schema: DISCOVERY_SCHEMA, memory: { xmlModel: "RX-V685" } }, Other: other }),
     );
-    const ctx = setup({ devices: [] });
+    const ctx = setup({ entered: [] });
     await ctx.i.onReady();
     await flush();
     await ctx.i.removeDevice("RX-V685");
@@ -4799,16 +5153,16 @@ describe("the device table and the network search side by side", () => {
   const started = (ctx: Ctx): string[] => ctx.calls.map(call => call.device.id).sort();
 
   it("auto: searches while the table is empty — what every installation did before", async () => {
-    mocks.discoveredStore.devices = [{ id: "Found", ip: "192.168.1.20" }];
-    const ctx = setup({ devices: [], discovery: "auto" });
+    mocks.found = [{ id: "Found", ip: "192.168.1.20" }];
+    const ctx = setup({ entered: [], discovery: "auto" });
     await ctx.i.onReady();
     await flush();
     expect(started(ctx)).toEqual(["Found"]);
   });
 
   it("auto: a filled table turns the search off — the upgrade keeps behaving as it did", async () => {
-    mocks.discoveredStore.devices = [{ id: "Found", ip: "192.168.1.20" }];
-    const ctx = setup({ devices: [{ name: "Typed", ip: "192.168.1.10" }], discovery: "auto" });
+    mocks.found = [{ id: "Found", ip: "192.168.1.20" }];
+    const ctx = setup({ entered: [{ name: "Typed", ip: "192.168.1.10" }], discovery: "auto" });
     await ctx.i.onReady();
     await flush();
     expect(started(ctx)).toEqual(["Typed"]);
@@ -4817,17 +5171,17 @@ describe("the device table and the network search side by side", () => {
   it("auto: a table holding only migrated rows keeps the search on — nobody typed those addresses", async () => {
     // The 0.5.4 upgrade writes `{ name: ip, ip }`; under `auto` that row used to switch the
     // search off, and a migrated device that moved was never found again.
-    mocks.discoveredStore.devices = [{ id: "Found", ip: "192.168.1.20" }];
-    const ctx = setup({ devices: [{ name: "192.168.1.10", ip: "192.168.1.10" }], discovery: "auto" });
+    mocks.found = [{ id: "Found", ip: "192.168.1.20" }];
+    const ctx = setup({ entered: [{ name: "192.168.1.10", ip: "192.168.1.10" }], discovery: "auto" });
     await ctx.i.onReady();
     await flush();
     expect(started(ctx)).toEqual(["192_168_1_10", "Found"]);
   });
 
   it("auto: one typed row next to a migrated one turns the search off, as before", async () => {
-    mocks.discoveredStore.devices = [{ id: "Found", ip: "192.168.1.20" }];
+    mocks.found = [{ id: "Found", ip: "192.168.1.20" }];
     const ctx = setup({
-      devices: [
+      entered: [
         { name: "192.168.1.10", ip: "192.168.1.10" },
         { name: "Typed", ip: "192.168.1.11" },
       ],
@@ -4847,7 +5201,7 @@ describe("the device table and the network search side by side", () => {
         release = resolve;
       }),
     );
-    const ctx = setup({ devices: [{ name: "Typed", ip: "192.168.1.10" }], discovery: "always" });
+    const ctx = setup({ entered: [{ name: "Typed", ip: "192.168.1.10" }], discovery: "always" });
     await ctx.i.onReady();
     expect(started(ctx)).toEqual(["Typed"]); // onReady did not wait for the search
     release([{ ip: "192.168.1.20", name: "Found" }]);
@@ -4856,24 +5210,24 @@ describe("the device table and the network search side by side", () => {
   });
 
   it("always: mixed operation — the typed device and the found ones run together", async () => {
-    mocks.discoveredStore.devices = [{ id: "Found", ip: "192.168.1.20" }];
-    const ctx = setup({ devices: [{ name: "Typed", ip: "192.168.1.10" }], discovery: "always" });
+    mocks.found = [{ id: "Found", ip: "192.168.1.20" }];
+    const ctx = setup({ entered: [{ name: "Typed", ip: "192.168.1.10" }], discovery: "always" });
     await ctx.i.onReady();
     await flush();
     expect(started(ctx)).toEqual(["Found", "Typed"]);
   });
 
   it("never: the table alone, even with devices remembered from an earlier search", async () => {
-    mocks.discoveredStore.devices = [{ id: "Found", ip: "192.168.1.20" }];
-    const ctx = setup({ devices: [{ name: "Typed", ip: "192.168.1.10" }], discovery: "never" });
+    mocks.found = [{ id: "Found", ip: "192.168.1.20" }];
+    const ctx = setup({ entered: [{ name: "Typed", ip: "192.168.1.10" }], discovery: "never" });
     await ctx.i.onReady();
     await flush();
     expect(started(ctx)).toEqual(["Typed"]);
   });
 
   it("a missing setting reads as auto — an upgraded instance has no value written", async () => {
-    mocks.discoveredStore.devices = [{ id: "Found", ip: "192.168.1.20" }];
-    const ctx = setup({ devices: [] });
+    mocks.found = [{ id: "Found", ip: "192.168.1.20" }];
+    const ctx = setup({ entered: [] });
     delete ctx.i.config.discovery;
     await ctx.i.onReady();
     await flush();
@@ -4881,11 +5235,11 @@ describe("the device table and the network search side by side", () => {
   });
 
   it("counts the configured devices in the start-up line — the found ones report themselves", async () => {
-    mocks.discoveredStore.devices = [
+    mocks.found = [
       { id: "Found", ip: "192.168.1.20" },
       { id: "Other", ip: "192.168.1.21" },
     ];
-    const ctx = setup({ devices: [{ name: "Typed", ip: "192.168.1.10" }], discovery: "always" });
+    const ctx = setup({ entered: [{ name: "Typed", ip: "192.168.1.10" }], discovery: "always" });
     await ctx.i.onReady();
     await flush();
     expect(ctx.i.log.debug).toHaveBeenCalledWith("connecting 1 configured device(s)");
@@ -4904,8 +5258,8 @@ describe("the device table and the network search side by side", () => {
   // Review 2026-10-05, C4 / Y-27: `native.source` was written on every start and read nowhere — exactly the "how a device
   // got into the list" marker Y-27 rules out. In memory the origin still drives behaviour (a typed address is the user's).
   it("marks nowhere how a device got into the list, and takes an old marker off once", async () => {
-    mocks.discoveredStore.devices = [{ id: "Found", ip: "192.168.1.20" }];
-    const ctx = setup({ devices: [{ name: "Typed", ip: "192.168.1.10" }], discovery: "always" });
+    mocks.found = [{ id: "Found", ip: "192.168.1.20" }];
+    const ctx = setup({ entered: [{ name: "Typed", ip: "192.168.1.10" }], discovery: "always" });
     ctx.i.objects.set("Found", {
       type: "device",
       common: { name: "Found", custom: { "history.0": { enabled: true } } },
@@ -4924,8 +5278,8 @@ describe("the device table and the network search side by side", () => {
   });
 
   it("only a discovered device arms the search that can find it again", async () => {
-    mocks.discoveredStore.devices = [{ id: "Found", ip: "192.168.1.20" }];
-    const ctx = setup({ devices: [{ name: "Typed", ip: "192.168.1.10" }], discovery: "always" });
+    mocks.found = [{ id: "Found", ip: "192.168.1.20" }];
+    const ctx = setup({ entered: [{ name: "Typed", ip: "192.168.1.10" }], discovery: "always" });
     await ctx.i.onReady();
     await flush();
     const armed = (): unknown[] => ctx.i.setTimeout.mock.calls.filter(c => Number(c[1]) > 200000);
@@ -5020,7 +5374,7 @@ describe("switching one device to percent while the adapter runs", () => {
 
   it("rebuilds the datapoint and converts the value that stands on it, both ways", async () => {
     const ctx = setup({
-      devices: [
+      entered: [
         { name: "Living room", ip: "192.168.1.10" },
         { name: "Kitchen", ip: "192.168.1.11" },
       ],
@@ -5059,9 +5413,7 @@ describe("switching one device to percent while the adapter runs", () => {
 
   it("a device's own answer beats the instance switch it once inherited", async () => {
     const ctx = setup();
-    ctx.i.foreignObjects.set("system.adapter.yamaha.0", {
-      native: { devices: ctx.i.config.devices, volumeAsPercent: true },
-    });
+    ctx.i.foreignObjects.set("system.adapter.yamaha.0", { native: { volumeAsPercent: true } });
     // The user turned THIS device back to the scale its receiver shows. The instance value from
     // 2.8.0 is still sitting in the instance object and must not undo that.
     ctx.i.objects.set("Living_room", { type: "device", common: {}, native: { volumeAsPercent: false } });
@@ -5084,56 +5436,78 @@ describe("switching one device to percent while the adapter runs", () => {
   // every installation for good. The old percent switch goes once every known device carries its
   // own answer — dropped first, the inheritance would have nothing left to inherit (round 38).
   it("the settings an earlier release declared go at once, the percent switch once every device took it down", async () => {
+    mocks.found = [{ id: "Found_one", ip: "192.168.1.99" }];
     const ctx = setup();
     ctx.i.foreignObjects.set("system.adapter.yamaha.0", {
-      native: {
-        devices: ctx.i.config.devices,
-        volumeAsPercent: true,
-        intervall: 30,
-        useRealtime: true,
-        hasXmlDevice: false,
-        webserverPort: 8080,
-      },
+      native: { volumeAsPercent: true, intervall: 30, useRealtime: true, hasXmlDevice: false, webserverPort: 8080 },
     });
     await ctx.i.onReady();
     await flush();
-    // The device has no object yet — nothing to write its answer to; the switch stays this time.
+    // Every known device has its object — the device list lives there —, so each takes the switch down at once.
+    expect((ctx.i.objects.get("Living_room")?.native as { volumeAsPercent?: boolean }).volumeAsPercent).toBe(true);
+    expect((ctx.i.objects.get("Found_one")?.native as { volumeAsPercent?: boolean }).volumeAsPercent).toBe(true);
     const native = (ctx.i.foreignObjects.get("system.adapter.yamaha.0") as { native: Record<string, unknown> }).native;
     expect(native).toMatchObject({
-      volumeAsPercent: true,
+      volumeAsPercent: null,
       intervall: null,
       useRealtime: null,
       hasXmlDevice: null,
       webserverPort: null,
     });
-    expect(native.devices).toEqual(ctx.i.config.devices);
-    // The next start runs the device, which writes the inherited switch down at its header...
-    const second = nextStart(ctx);
-    await second.i.onReady();
+  });
+
+  it("the percent switch stays while the device objects cannot be read — an empty list proves nothing", async () => {
+    const ctx = setup();
+    ctx.i.foreignObjects.set("system.adapter.yamaha.0", { native: { volumeAsPercent: true } });
+    ctx.i.getDevicesAsync.mockRejectedValue(new Error("objects db timeout"));
+    await ctx.i.onReady();
     await flush();
-    expect((second.i.objects.get("Living_room")?.native as { volumeAsPercent?: boolean }).volumeAsPercent).toBe(true);
-    // ...and the one after that drops the key.
-    const third = nextStart(second);
-    await third.i.onReady();
+    const native = (ctx.i.foreignObjects.get("system.adapter.yamaha.0") as { native: Record<string, unknown> }).native;
+    expect(native.volumeAsPercent).toBe(true);
+  });
+
+  it("the percent switch stays while the device list has not moved into the device objects whole", async () => {
+    mocks.discoveredStore.fileUnreadable = true;
+    const ctx = setup({ entered: [] });
+    ctx.i.foreignObjects.set("system.adapter.yamaha.0", {
+      native: { devices: [{ name: "Kitchen", ip: "192.168.1.11" }], volumeAsPercent: true },
+    });
+    await ctx.i.onReady();
     await flush();
-    expect(
-      (third.i.foreignObjects.get("system.adapter.yamaha.0")?.native as Record<string, unknown>).volumeAsPercent,
-    ).toBeNull();
+    const native = (ctx.i.foreignObjects.get("system.adapter.yamaha.0") as { native: Record<string, unknown> }).native;
+    expect(native.volumeAsPercent).toBe(true);
+    expect(native.devices).toEqual([{ name: "Kitchen", ip: "192.168.1.11" }]);
   });
 
   it("an idle device takes the old percent switch down at its object, and the key goes", async () => {
-    mocks.discoveredStore.devices = [{ id: "Found_one", ip: "192.168.1.99" }];
-    const ctx = setup({ devices: [], discovery: "never" });
+    mocks.found = [{ id: "Found_one", ip: "192.168.1.99" }];
+    const ctx = setup({ entered: [], discovery: "never" });
     ctx.i.foreignObjects.set("system.adapter.yamaha.0", {
-      native: { devices: [], discovery: "never", volumeAsPercent: true, intervall: 30 },
+      native: { discovery: "never", volumeAsPercent: true, intervall: 30 },
     });
-    ctx.i.objects.set("Found_one", { type: "device", common: {}, native: {} });
     await ctx.i.onReady();
     await flush();
     const native = (ctx.i.foreignObjects.get("system.adapter.yamaha.0") as { native: Record<string, unknown> }).native;
     expect(native.intervall).toBeNull();
     expect(native.volumeAsPercent).toBeNull();
-    expect(ctx.i.objects.get("Found_one")?.native).toEqual({ volumeAsPercent: true });
+    expect((ctx.i.objects.get("Found_one")?.native as { volumeAsPercent?: boolean }).volumeAsPercent).toBe(true);
+  });
+
+  // A delete whose tree removal failed leaves the object behind; the start cleanup takes it, not the hand-over.
+  it("a device the user deleted takes the old percent switch down nowhere", async () => {
+    mocks.found = [
+      { id: "Found_one", ip: "192.168.1.99" },
+      { id: "Deleted_one", ip: "192.168.1.98" },
+    ];
+    mocks.discoveredStore.excluded = [{ id: "Deleted_one", ip: "192.168.1.98" }];
+    const ctx = setup();
+    ctx.i.foreignObjects.set("system.adapter.yamaha.0", { native: { volumeAsPercent: true } });
+    await ctx.i.onReady();
+    await flush();
+    const tookDown = (ctx.i as unknown as { extendObject: ReturnType<typeof vi.fn> }).extendObject.mock.calls
+      .filter(call => (call[1] as { native?: { volumeAsPercent?: unknown } }).native?.volumeAsPercent === true)
+      .map(call => call[0] as string);
+    expect(tookDown).toEqual(["Living_room", "Found_one"]);
   });
 
   it("an upgraded instance hands its old instance-wide switch to every device, once", async () => {
@@ -5387,7 +5761,7 @@ describe("device ids since 3.0.0 — the one-time move", () => {
   /** An installation upgraded from 2.x: "Büro" typed into the table, living at `B_ro`. */
   function upgradedOffice(): Ctx {
     const row = { name: "Büro", ip: "192.168.1.30" };
-    const ctx = setup({ devices: [row] });
+    const ctx = setup({ entered: [] });
     ctx.i.foreignObjects.set("system.adapter.yamaha.0", { native: { devices: [row] } });
     ctx.i.objects.set("B_ro", {
       type: "device",
@@ -5425,11 +5799,11 @@ describe("device ids since 3.0.0 — the one-time move", () => {
     const ctx = upgradedOffice();
     await ctx.i.onReady();
     await flush();
-    // The table row changes, and the instance object write restarts the instance: this start ends
-    // after the ONE write, with everything below the old device moved and carried.
+    // The device list moves into the device objects, and that one settings write restarts the instance: this start
+    // ends after it, with everything below the old device moved and carried — its entry with it.
     expect(ctx.calls).toEqual([]);
     expect(ctx.i.objects.has("B_ro.volume")).toBe(false);
-    expect(ctx.i.objects.get("B_ro")?.native).toMatchObject({ movingTo: office });
+    expect(ctx.i.objects.has("B_ro")).toBe(false);
     expect(ctx.i.states.get(`${office}.volume`)).toEqual({ val: 25, ack: true });
     expect(ctx.i.objects.get(office)?.native).toMatchObject({ idScheme: 3, label: "Büro", labelRank: 2 });
     expect(ctx.i.objects.get(office)?.common).toMatchObject({
@@ -5446,11 +5820,9 @@ describe("device ids since 3.0.0 — the one-time move", () => {
     expect((ctx.i.foreignObjects.get("alias.0.office.volume")?.common as { alias: unknown }).alias).toEqual({
       id: `yamaha.0.${office}.volume`,
     });
-    // The typed row carries the new id — as its id AND its name, so a return to 2.x finds the tree.
-    const row = { name: office, ip: "192.168.1.30", id: office };
-    expect((ctx.i.foreignObjects.get("system.adapter.yamaha.0")?.native as { devices: unknown }).devices).toEqual([
-      row,
-    ]);
+    // The typed device's entry carries the new id as its name.
+    expect(listsOf(ctx.i).entered).toEqual([{ id: office, name: office, ip: "192.168.1.30" }]);
+    expect((ctx.i.foreignObjects.get("system.adapter.yamaha.0")?.native as { devices: unknown }).devices).toBeNull();
     expect(ctx.i.log.info).toHaveBeenCalledWith(
       `B_ro: device id is now ${office} — moved 1 datapoint(s) with 1 room/function entry, 1 alias(es); 1 recording(s) keep their history`,
     );
@@ -5462,16 +5834,15 @@ describe("device ids since 3.0.0 — the one-time move", () => {
     await flush();
     expect(next.calls.map(call => call.device.id)).toEqual([office]);
     expect(next.i.objects.has("B_ro")).toBe(false);
-    expect(next.i.config.devices).toEqual([row]);
     expect(next.i.log.info).not.toHaveBeenCalledWith(expect.stringContaining("device id is now"));
     expect(
       [...((next.i.foreignObjects.get("enum.rooms.office")?.common as { members: string[] }).members ?? [])].sort(),
     ).toEqual(["hm-rpc.0.X.STATE", `yamaha.0.${office}`]);
   });
 
-  it("a start cut off right after the move's table write loses no room", async () => {
+  it("a start cut off right after its settings write loses no room", async () => {
     // The write restarts the instance: whatever this start would have done after it never happens. Every
-    // assignment must already stand under the new id when the table is written (audit 2026-09-29, A23).
+    // assignment must already stand under the new id when the settings are written (audit 2026-09-29, A23).
     const ctx = upgradedOffice();
     ctx.i.foreignObjects.set("enum.functions.audio", {
       type: "enum",
@@ -5516,8 +5887,8 @@ describe("device ids since 3.0.0 — the one-time move", () => {
   });
 
   it("moves a found device and renames its record in the discovery store", async () => {
-    mocks.discoveredStore.devices = [{ id: "Yamaha_RX-V685", ip: "192.168.1.40", identity: { serial: "0D6D7E8F" } }];
-    const ctx = setup({ devices: [] });
+    mocks.found = [{ id: "Yamaha_RX-V685", ip: "192.168.1.40", identity: { serial: "0D6D7E8F" } }];
+    const ctx = setup({ entered: [] });
     ctx.i.objects.set("Yamaha_RX-V685", {
       type: "device",
       common: { name: "Wohnzimmer" },
@@ -5525,28 +5896,28 @@ describe("device ids since 3.0.0 — the one-time move", () => {
     });
     await ctx.i.onReady();
     await flush();
-    expect(mocks.discoveredStore.devices.map(record => record.id)).toEqual(["rx-v685-7e8f"]);
+    expect(foundOf(ctx.i).map(record => record.id)).toEqual(["rx-v685-7e8f"]);
     expect(ctx.calls.map(call => call.device.id)).toEqual(["rx-v685-7e8f"]);
     expect(ctx.i.objects.has("Yamaha_RX-V685")).toBe(false);
     expect(ctx.i.foreignObjects.has("system.adapter.yamaha.0")).toBe(false); // no table write, no restart
   });
 
   it("two upgraded devices of one model whose serials end alike: the second takes the whole serial", async () => {
-    mocks.discoveredStore.devices = [
+    mocks.found = [
       { id: "Bad", ip: "192.168.1.31", identity: { serial: "0B11AA22" } },
       { id: "Flur", ip: "192.168.1.32", identity: { serial: "0C33AA22" } },
     ];
-    const ctx = setup({ devices: [] });
+    const ctx = setup({ entered: [] });
     ctx.i.objects.set("Bad", { type: "device", common: { name: "Bad" }, native: { model: "WX-010" } });
     ctx.i.objects.set("Flur", { type: "device", common: { name: "Flur" }, native: { model: "WX-010" } });
     await ctx.i.onReady();
     await flush();
-    expect(mocks.discoveredStore.devices.map(record => record.id)).toEqual(["wx-010-aa22", "wx-010-0c33aa22"]);
+    expect(foundOf(ctx.i).map(record => record.id)).toEqual(["wx-010-aa22", "wx-010-0c33aa22"]);
   });
 
   it("a device marked at the start is not judged again when it connects", async () => {
-    mocks.discoveredStore.devices = [{ id: office, ip: "192.168.1.30", identity: officeSerial }];
-    const ctx = setup({ devices: [] });
+    mocks.found = [{ id: office, ip: "192.168.1.30", identity: officeSerial }];
+    const ctx = setup({ entered: [] });
     ctx.i.objects.set(office, { type: "device", common: { name: "Büro" }, native: { model: "WX-030" } });
     ctx.i.rememberedModelOf = () => "WX-030";
     const extendObject = (ctx.i as unknown as { extendObject: ReturnType<typeof vi.fn> }).extendObject;
@@ -5560,8 +5931,8 @@ describe("device ids since 3.0.0 — the one-time move", () => {
   });
 
   it("a device already under its final id is only marked — at the start, before it answers", async () => {
-    mocks.discoveredStore.devices = [{ id: office, ip: "192.168.1.30", identity: officeSerial }];
-    const ctx = setup({ devices: [] }, { hangIds: [office] });
+    mocks.found = [{ id: office, ip: "192.168.1.30", identity: officeSerial }];
+    const ctx = setup({ entered: [] }, { hangIds: [office] });
     ctx.i.objects.set(office, { type: "device", common: { name: "Büro" }, native: { model: "WX-030" } });
     await ctx.i.onReady();
     await flush();
@@ -5572,12 +5943,12 @@ describe("device ids since 3.0.0 — the one-time move", () => {
   });
 
   it("keeps the id when both of its new ids are held by other devices", async () => {
-    mocks.discoveredStore.devices = [
+    mocks.found = [
       { id: "Bad", ip: "192.168.1.31", identity: officeSerial },
       { id: office, ip: "192.168.1.30", identity: { serial: "0F002B3C" } },
       { id: "wx-030-0e1a2b3c", ip: "192.168.1.33", identity: { serial: "0F112B3C" } },
     ];
-    const ctx = setup({ devices: [] });
+    const ctx = setup({ entered: [] });
     ctx.i.objects.set("Bad", { type: "device", common: { name: "Bad" }, native: { model: "WX-030" } });
     await ctx.i.onReady();
     await flush();
@@ -5606,18 +5977,22 @@ describe("device ids since 3.0.0 — the one-time move", () => {
 
   it("two journals naming one target: the second is counted on, never copied onto the first", async () => {
     // Written before 3.1.0 by two devices of one model without a serial, decided in the same run (A24).
-    mocks.discoveredStore.devices = [
+    mocks.found = [
       { id: "K_che", ip: "192.168.1.50" },
       { id: "Bad", ip: "192.168.1.51" },
     ];
-    const ctx = setup({ devices: [] });
+    const ctx = setup({ entered: [] });
     ctx.i.objects.set("Bad", { type: "device", common: { name: "Bad" }, native: { movingTo: "rx-v473" } });
     ctx.i.objects.set("Bad.power", { type: "state", common: { name: "Power", type: "boolean" }, native: {} });
     ctx.i.objects.set("K_che", { type: "device", common: { name: "Küche" }, native: { movingTo: "rx-v473" } });
     ctx.i.objects.set("K_che.power", { type: "state", common: { name: "Power", type: "boolean" }, native: {} });
     await ctx.i.onReady();
     await flush();
-    expect(mocks.discoveredStore.devices.map(record => record.id).sort()).toEqual(["rx-v473", "rx-v473-2"]);
+    expect(
+      foundOf(ctx.i)
+        .map(record => record.id)
+        .sort(),
+    ).toEqual(["rx-v473", "rx-v473-2"]);
     expect(ctx.i.objects.has("rx-v473.power")).toBe(true);
     expect(ctx.i.objects.has("rx-v473-2.power")).toBe(true);
     // A journal that already names its target is not written again; a recounted one is (audit 2026-09-29,
@@ -5631,8 +6006,8 @@ describe("device ids since 3.0.0 — the one-time move", () => {
 
   it("a device that told its model only now: journal at its first contact, moved at the next start", async () => {
     // Remembered before 2.13.0 kept models: the start knows the serial but not the model.
-    mocks.discoveredStore.devices = [{ id: "B_ro", ip: "192.168.1.30", identity: officeSerial }];
-    const first = setup({ devices: [] });
+    mocks.found = [{ id: "B_ro", ip: "192.168.1.30", identity: officeSerial }];
+    const first = setup({ entered: [] });
     first.i.objects.set("B_ro", { type: "device", common: { name: "Büro" }, native: {} });
     first.i.rememberedModelOf = () => "WX-030"; // what the first contact reports
     await first.i.onReady();
@@ -5645,7 +6020,7 @@ describe("device ids since 3.0.0 — the one-time move", () => {
     // Never a restart of its own: a move that failed at the start would restart on every connect.
     expect(first.i.restart).not.toHaveBeenCalled();
 
-    const next = setup({ devices: [] });
+    const next = setup({ entered: [] });
     for (const [id, obj] of first.i.objects) {
       next.i.objects.set(id, obj);
     }
@@ -5657,7 +6032,7 @@ describe("device ids since 3.0.0 — the one-time move", () => {
   });
 
   it("a device that tells its model but no serial takes the model as its id", async () => {
-    const ctx = setup({ devices: [{ name: "Küche", ip: "192.168.1.50" }] });
+    const ctx = setup({ entered: [{ name: "Küche", ip: "192.168.1.50" }] });
     ctx.i.objects.set("K_che", { type: "device", common: { name: "Küche" }, native: {} });
     ctx.i.rememberedModelOf = () => "RX-V473";
     await ctx.i.onReady();
@@ -5666,7 +6041,7 @@ describe("device ids since 3.0.0 — the one-time move", () => {
   });
 
   it("a device that tells neither serial nor model keeps its id, and is asked again at its next connect", async () => {
-    const ctx = setup({ devices: [{ name: "Küche", ip: "192.168.1.50" }] });
+    const ctx = setup({ entered: [{ name: "Küche", ip: "192.168.1.50" }] });
     ctx.i.objects.set("K_che", { type: "device", common: { name: "Küche" }, native: {} });
     await ctx.i.onReady();
     await flush();
@@ -5680,7 +6055,7 @@ describe("device ids since 3.0.0 — the one-time move", () => {
   });
 
   it("a model reported after the connect decides the id then — a YNCA receiver tells it in its sweep", async () => {
-    const ctx = setup({ devices: [{ name: "Küche", ip: "192.168.1.50" }] });
+    const ctx = setup({ entered: [{ name: "Küche", ip: "192.168.1.50" }] });
     ctx.i.objects.set("K_che", { type: "device", common: { name: "Küche" }, native: {} });
     await ctx.i.onReady();
     await flush();
@@ -5692,7 +6067,7 @@ describe("device ids since 3.0.0 — the one-time move", () => {
   });
 
   it("a model reported before the connect decides nothing yet", async () => {
-    const ctx = setup({ devices: [{ name: "Küche", ip: "192.168.1.50" }] }, { hangIds: ["K_che"] });
+    const ctx = setup({ entered: [{ name: "Küche", ip: "192.168.1.50" }] }, { hangIds: ["K_che"] });
     ctx.i.objects.set("K_che", { type: "device", common: { name: "Küche" }, native: {} });
     await ctx.i.onReady();
     await flush();
@@ -5704,7 +6079,7 @@ describe("device ids since 3.0.0 — the one-time move", () => {
 
   it("a moved 0.5.4 row keeps its address as its name — it goes on following the device", async () => {
     const row = { name: "192.168.1.50", ip: "192.168.1.50" };
-    const ctx = setup({ devices: [row] });
+    const ctx = setup({ entered: [] });
     ctx.i.foreignObjects.set("system.adapter.yamaha.0", { native: { devices: [row] } });
     ctx.i.objects.set("192_168_1_50", {
       type: "device",
@@ -5713,8 +6088,8 @@ describe("device ids since 3.0.0 — the one-time move", () => {
     });
     await ctx.i.onReady();
     await flush();
+    expect(listsOf(ctx.i).entered).toEqual([{ id: "rx-v475-2b3c", name: "192.168.1.50", ip: "192.168.1.50" }]);
     const next = nextStart(ctx);
-    expect(next.i.config.devices).toEqual([{ name: "192.168.1.50", ip: "192.168.1.50", id: "rx-v475-2b3c" }]);
     await next.i.onReady();
     await flush();
     expect(next.i.deviceRecords.get("rx-v475-2b3c")?.source).toBe("migrated");
@@ -5722,7 +6097,7 @@ describe("device ids since 3.0.0 — the one-time move", () => {
 
   it("two devices of one model without a serial, deciding in parallel, get two ids", async () => {
     const ctx = setup({
-      devices: [
+      entered: [
         { name: "Küche", ip: "192.168.1.50" },
         { name: "Bad", ip: "192.168.1.51" },
       ],
@@ -5740,11 +6115,11 @@ describe("device ids since 3.0.0 — the one-time move", () => {
 
   it("a first contact whose short id another device holds takes the whole serial", async () => {
     // Two WX-030 whose serials end alike; the other one holds the short id already.
-    mocks.discoveredStore.devices = [
+    mocks.found = [
       { id: "B_ro", ip: "192.168.1.30", identity: officeSerial },
       { id: office, ip: "192.168.1.31", identity: { serial: "0F002B3C" } },
     ];
-    const ctx = setup({ devices: [] }, { hangIds: [office] });
+    const ctx = setup({ entered: [] }, { hangIds: [office] });
     ctx.i.objects.set("B_ro", { type: "device", common: { name: "Büro" }, native: {} });
     ctx.i.objects.set(office, { type: "device", common: { name: "Bad" }, native: { model: "WX-030", idScheme: 3 } });
     ctx.i.rememberedModelOf = id => (id === "B_ro" ? "WX-030" : undefined);
@@ -5754,12 +6129,12 @@ describe("device ids since 3.0.0 — the one-time move", () => {
   });
 
   it("a first contact whose short AND whole serial id other devices hold keeps its id and writes no journal", async () => {
-    mocks.discoveredStore.devices = [
+    mocks.found = [
       { id: "B_ro", ip: "192.168.1.30", identity: officeSerial },
       { id: office, ip: "192.168.1.31", identity: { serial: "0F002B3C" } },
       { id: "wx-030-0e1a2b3c", ip: "192.168.1.32", identity: { serial: "0F112B3C" } },
     ];
-    const ctx = setup({ devices: [] }, { hangIds: [office, "wx-030-0e1a2b3c"] });
+    const ctx = setup({ entered: [] }, { hangIds: [office, "wx-030-0e1a2b3c"] });
     ctx.i.objects.set("B_ro", { type: "device", common: { name: "Büro" }, native: {} });
     ctx.i.objects.set(office, { type: "device", common: { name: "Bad" }, native: { model: "WX-030", idScheme: 3 } });
     ctx.i.objects.set("wx-030-0e1a2b3c", { type: "device", common: { name: "Flur" }, native: { idScheme: 3 } });
@@ -5773,9 +6148,9 @@ describe("device ids since 3.0.0 — the one-time move", () => {
   });
 
   it("a model id another device holds is counted on at the first contact", async () => {
-    mocks.discoveredStore.devices = [{ id: "rx-v473", ip: "192.168.1.51" }];
+    mocks.found = [{ id: "rx-v473", ip: "192.168.1.51" }];
     const ctx = setup(
-      { devices: [{ name: "Küche", ip: "192.168.1.50" }], discovery: "always" },
+      { entered: [{ name: "Küche", ip: "192.168.1.50" }], discovery: "always" },
       { hangIds: ["rx-v473"] },
     );
     ctx.i.objects.set("K_che", { type: "device", common: { name: "Küche" }, native: {} });
@@ -5787,8 +6162,8 @@ describe("device ids since 3.0.0 — the one-time move", () => {
   });
 
   it("a decided device is not judged again", async () => {
-    mocks.discoveredStore.devices = [{ id: office, ip: "192.168.1.30", identity: officeSerial }];
-    const ctx = setup({ devices: [] });
+    mocks.found = [{ id: office, ip: "192.168.1.30", identity: officeSerial }];
+    const ctx = setup({ entered: [] });
     ctx.i.objects.set(office, { type: "device", common: { name: "Büro" }, native: { model: "WX-030", idScheme: 3 } });
     // With a model known a judgement could run — without one it ended at "nothing to decide on yet" either way.
     ctx.i.rememberedModelOf = () => "WX-030";
@@ -5808,7 +6183,7 @@ describe("the diagnostics report through the adapter", () => {
   // Server test 2026-10-06: the handler is built in the constructor, js-controller gives the adapter its log only
   // later — a log copied there was undefined, and every export answered "Cannot read properties of undefined".
   it("logs through the log the adapter has when the report is made, not the one it had when it was built", async () => {
-    const ctx = setup({ devices: [] });
+    const ctx = setup({ entered: [] });
     const lines: string[] = [];
     const later = { debug: vi.fn(), info: (m: string) => void lines.push(m), warn: (m: string) => void lines.push(m) };
     (ctx.i as unknown as { log: unknown }).log = later;
@@ -5821,20 +6196,18 @@ describe("the diagnostics report through the adapter", () => {
 });
 
 describe("the settings a diagnostics report shows", () => {
-  it("counts the device table rows, never shows an address, and a broken table counts none", () => {
+  it("counts the devices entered by hand and never shows an address", async () => {
     const ctx = setup({
-      devices: [
+      entered: [
         { name: "Wohnzimmer", ip: "192.168.1.10" },
         { name: "Küche", ip: "192.168.1.11" },
       ],
     });
+    await ctx.i.onReady();
+    await flush();
     const config = (ctx.i as unknown as { diagnosticsConfig(): Record<string, unknown> }).diagnosticsConfig();
-    expect(config.deviceTableRows).toBe(2);
+    expect(config.enteredDevices).toBe(2);
     expect(JSON.stringify(config)).not.toContain("192.168.1.10");
-    ctx.i.config = { devices: "broken" };
-    expect(
-      (ctx.i as unknown as { diagnosticsConfig(): Record<string, unknown> }).diagnosticsConfig().deviceTableRows,
-    ).toBe(0);
   });
 });
 
@@ -5845,12 +6218,12 @@ describe("the diagnostics trail of a device", () => {
     (ctx.i as unknown as { diagnosticsDevices(): Array<{ trail?(): Trail }> }).diagnosticsDevices()[index]?.trail?.();
 
   it("a device that connects says so once; one that does not answer counts its attempts", async () => {
-    const ok = setup({ devices: [{ name: "Wohnzimmer", ip: "192.168.1.10" }] });
+    const ok = setup({ entered: [{ name: "Wohnzimmer", ip: "192.168.1.10" }] });
     await ok.i.onReady();
     await flush();
     expect(trailOf(ok)?.connectionHistory.map(event => event.event)).toEqual(["connected"]);
 
-    const off = setup({ devices: [{ name: "Küche", ip: "192.168.1.11" }] }, { failIds: ["K_che"] });
+    const off = setup({ entered: [{ name: "Küche", ip: "192.168.1.11" }] }, { failIds: ["K_che"] });
     await off.i.onReady();
     await flush();
     expect(trailOf(off)?.connectionHistory).toEqual([
@@ -5859,7 +6232,7 @@ describe("the diagnostics trail of a device", () => {
   });
 
   it("an attempt that throws is recorded once, with its count — not as an attempt without a connection too", async () => {
-    const ctx = setup({ devices: [{ name: "Bad", ip: "192.168.1.12" }] });
+    const ctx = setup({ entered: [{ name: "Bad", ip: "192.168.1.12" }] });
     mocks.attemptDevice.mockImplementation(() => Promise.reject(new Error("object creation failed")));
     await ctx.i.onReady();
     await flush();

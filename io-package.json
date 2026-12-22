@@ -566,7 +566,6 @@
   "native": {
     "port": 41100,
     "bind": "0.0.0.0",
-    "devices": [],
     "discovery": "auto",
     "xmlPollInterval": 60,
     "group_player": true,

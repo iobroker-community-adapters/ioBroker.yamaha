@@ -81,6 +81,7 @@ an issue, attach the diagnostics report from the **Expert** tab of the instance 
 
 ### **WORK IN PROGRESS**
 
+- (krobipd) Improved: Adding, changing or deleting a device on its card no longer restarts the adapter; the device list now lives in the device objects
 - (krobipd) Fixed: Scripts that send the adapter an unknown command get an error back instead of no answer
 - (krobipd) Fixed: Buttons fall back to false once the receiver answered the press, and menu presses made at once all run
 - (krobipd) Fixed: A broken MusicCast answer no longer empties datapoints

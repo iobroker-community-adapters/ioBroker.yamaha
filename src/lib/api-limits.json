@@ -3,6 +3,7 @@
     {
       "name": "Yamaha receiver, YNCA commands",
       "match": {
+        "network": "private",
         "port": 50000,
         "kind": "tcp-write"
       },
@@ -11,13 +12,14 @@
           "max": 10,
           "seconds": 1,
           "per": "host",
-          "source": "Yamaha YNCA specification: at least 100 ms between two commands (ynca-python protocol.py) — the command gate's YNCA spacing"
+          "source": "Yamaha YNCA specification: at least 100 ms between two commands (ynca-python protocol.py) — the command gate's YNCA spacing, between every line on the wire, the lines of a bracketed write included"
         }
       ]
     },
     {
       "name": "Yamaha receiver, YNCA connection",
       "match": {
+        "network": "private",
         "port": 50000,
         "kind": "tcp"
       },
@@ -26,13 +28,14 @@
           "max": 7,
           "seconds": 60,
           "per": "host",
-          "source": "own cap: one YNCA connection per receiver, a new one only after the reconnect backoff (1 s doubling to 60 s, at most 20 % earlier — lifecycle/reconnect-strategy.ts) — at most 7 attempts in a minute; measured 6 through the outage and hang suites, 2026-10-07"
+          "source": "own cap: one YNCA connection per receiver, a new one only after the reconnect backoff (1 s doubling to 60 s, at most 20 % earlier — lifecycle/reconnect-strategy.ts) — at most 7 attempts in a minute; measured 6 through the outage and hang suites, 2026-10-07; kept per receiver by the connection hold (ynca-client.ts heldFactory), which refuses one more attempt at once"
         }
       ]
     },
     {
       "name": "Yamaha receiver, MusicCast and XML (HTTP)",
       "match": {
+        "network": "private",
         "port": 80,
         "kind": "http"
       },
@@ -41,13 +44,13 @@
           "max": 50,
           "seconds": 1,
           "per": "host",
-          "source": "own cap: requests to one receiver run one at a time through its command gate (Y-15); measured 40 within a second during a read-in against fixtures that answer at once, 2026-10-07"
+          "source": "own cap, kept per receiver by the host hold (host-hold.ts) across MusicCast, XML and the description fetch: a read-in measured 40 within a second against fixtures that answer at once, 2026-10-07; the diagnostics report's capture sent 91 before the hold kept it, 2026-11-05"
         },
         {
           "max": 100,
           "seconds": 60,
           "per": "host",
-          "source": "own cap: one read-in plus the steady polls (XML status every 60 s, MusicCast liveness every 60 s and keepalive every 5 min); measured 67 within a minute through the outage and hang suites, 2026-10-07"
+          "source": "own cap, kept per receiver by the host hold (host-hold.ts): one read-in plus the steady polls (XML status every 60 s, MusicCast liveness every 60 s and keepalive every 5 min), measured 67 within a minute through the outage and hang suites, 2026-10-07; a read-in plus the diagnostics report's capture sent 131 before the hold kept it, 2026-11-05"
         }
       ]
     },
@@ -63,7 +66,7 @@
           "max": 12,
           "seconds": 20,
           "per": "host",
-          "source": "own cap: one search sends its M-SEARCH three times, one second apart, on every chosen interface (network-search.ts SSDP_SEARCH_BURST), and a new search follows at the earliest after 20 s (main.ts REDISCOVER_QUICK_INTERVAL_MS) — 12 covers four interfaces"
+          "source": "own cap: one search sends its M-SEARCH three times, one second apart, on every chosen interface (network-search.ts SSDP_SEARCH_BURST), and a new search follows at the earliest after 20 s (main.ts REDISCOVER_QUICK_INTERVAL_MS) — 12 covers four interfaces; kept by the send window (network-search.ts SSDP_SENDS), which leaves a send without room unsent on a host with more"
         }
       ]
     }

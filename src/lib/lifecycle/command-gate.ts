@@ -151,6 +151,23 @@ export class CommandGate {
   }
 
   /**
+   * Wait inside the running operation until the gate's spacing has passed since its last line — for the next line of
+   * an operation that writes several (a bracketed YNCA write). Measured on the gate's clock again after every timer,
+   * as {@link pump} does: a timer can fire a millisecond short by the clock, and the next line would then share a
+   * window with one line too many (round 171: the inventory's press lowers the declared spacing and counts every line).
+   * Resolves at once when the gate closes.
+   *
+   * @returns a promise resolving when the next line may go out
+   */
+  public async spaced(): Promise<void> {
+    let left = this.options.minSpacingMs - (this.now() - this.lastLine);
+    while (left > 0 && !this.closed) {
+      await this.delay(left);
+      left = this.options.minSpacingMs - (this.now() - this.lastLine);
+    }
+  }
+
+  /**
    * Wait out the gate's spacing without occupying it — for pacing that is not itself a
    * command (a settle window, a busy poll). Resolves early and rejects nothing when the
    * gate closes, so a caller's await chain ends instead of hanging on a cancelled timer.

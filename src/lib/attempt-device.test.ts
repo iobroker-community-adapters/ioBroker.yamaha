@@ -10,6 +10,8 @@ import { ProbeMemory } from "./lifecycle/probe-memory";
 import { PushLiveness } from "./yxc/push-liveness";
 import { TrafficRecorder } from "./diagnostics/traffic-recorder";
 import { DISCOVERY_SCHEMA } from "./lifecycle/discovery-schema";
+import { YNCA_CONNECTION_COUNTERPART, YNCA_CONNECTIONS } from "./ynca/ynca-client";
+import { windowsOf } from "./host-hold";
 
 const silentLog = { debug: (): void => {}, info: (): void => {}, warn: (): void => {} };
 
@@ -484,6 +486,20 @@ describe("attemptDevice builders", () => {
     expect(traffic.musiccast.length).toBeGreaterThan(0);
     expect(traffic.xml.length).toBeGreaterThan(0);
     expect(traffic.xml.every(entry => typeof entry.error === "string")).toBe(true);
+  });
+
+  // Round 171: the receiver's YNCA connections pass the windows api-limits.json declares — one over them opens nothing.
+  test("a YNCA connection over the receiver's declared window opens no socket", async () => {
+    wire.tcp.length = 0;
+    const ip = "192.168.1.77";
+    const max = Math.min(...windowsOf(YNCA_CONNECTION_COUNTERPART).map(limit => limit.max));
+    for (let i = 0; i < max; i++) {
+      YNCA_CONNECTIONS.tryTake(ip);
+    }
+    const debugs: string[] = [];
+    await attemptDevice({ id: "full", ip, source: "manual" }, { ...depsWith(debugs), knownDeviceIps: new Set([ip]) });
+    expect(wire.tcp.filter(options => options.host === ip)).toEqual([]);
+    expect(debugs).toContainEqual(expect.stringContaining(`YNCA connection to ${ip} not opened`));
   });
 
   test("a description that advertises neither service still tries YNCA", async () => {

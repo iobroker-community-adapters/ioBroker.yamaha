@@ -24,8 +24,8 @@ export interface ApiLimit {
 export interface ApiCounterpart {
   /** What it is. */
   name: string;
-  /** Which calls belong to it — every field given must fit. */
-  match: { host?: string; port?: number; kind?: "http" | "tcp" | "udp" };
+  /** Which calls belong to it — every field given must fit; `network: "private"` is every address of the user's LAN. */
+  match: { host?: string; network?: "private"; port?: number; kind?: "http" | "tcp" | "tcp-write" | "udp" };
   /** Its limits. */
   limits: ApiLimit[];
 }

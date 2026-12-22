@@ -4,17 +4,31 @@ import {
   readExcluded,
   readIgnored,
   readJsonList,
-  writeDiscovered,
   writeExcluded,
   writeIgnored,
   type DiscoveredStoreDeps,
 } from "./discovered-store";
+import type { DataFileRead } from "./data-file";
 
-function fakeDeps(overrides: Partial<DiscoveredStoreDeps> = {}): DiscoveredStoreDeps & { written: string[] } {
-  const written: string[] = [];
+/**
+ * What the data file reader hands over for a file with this text.
+ *
+ * @param raw the file's text
+ * @returns the value, or that it holds no JSON
+ */
+function fileWith(raw: string): DataFileRead {
+  try {
+    return { value: JSON.parse(raw) as unknown };
+  } catch {
+    return { error: "no JSON" };
+  }
+}
+
+function fakeDeps(overrides: Partial<DiscoveredStoreDeps> = {}): DiscoveredStoreDeps & { written: unknown[] } {
+  const written: unknown[] = [];
   return {
-    read: () => Promise.resolve(undefined),
-    write: content => Promise.resolve(void written.push(content)),
+    read: () => ({}),
+    write: value => void written.push(value),
     log: { debug: () => {} },
     written,
     ...overrides,
@@ -26,101 +40,81 @@ const isString = (entry: unknown): entry is string => typeof entry === "string";
 // Review 2026-10-05, A2/A28: every read error and a 0-byte file read as an EMPTY, readable store — and the start cleanup
 // deleted the trees of every remembered device, a broken excluded.json undid every earlier delete on the next write.
 describe("readJsonList — only a missing file is an empty list", () => {
-  test("a missing file is an empty, readable list", async () => {
-    await expect(readJsonList(fakeDeps(), isString)).resolves.toEqual({ items: [], readable: true });
+  test("a missing file is an empty, readable list", () => {
+    expect(readJsonList(fakeDeps(), isString)).toEqual({ items: [], readable: true });
   });
 
-  test("a file that cannot be read (EACCES, EIO, EISDIR) is unreadable, not empty", async () => {
+  test("a file that cannot be read (EACCES, EIO, EISDIR) is unreadable, not empty", () => {
     const deps = fakeDeps({
-      read: () => Promise.reject(Object.assign(new Error("permission denied"), { code: "EACCES" })),
+      read: () => ({ error: "permission denied" }),
     });
-    await expect(readJsonList(deps, isString)).resolves.toEqual({
+    expect(readJsonList(deps, isString)).toEqual({
       items: [],
       readable: false,
       problem: "permission denied",
     });
   });
 
-  test("an empty file is a write cut off, not an empty list", async () => {
+  test("an empty file is a write cut off, not an empty list", () => {
     for (const raw of ["", "  \n"]) {
-      await expect(readJsonList(fakeDeps({ read: () => Promise.resolve(raw) }), isString)).resolves.toEqual({
+      expect(readJsonList(fakeDeps({ read: () => fileWith(raw) }), isString)).toEqual({
         items: [],
         readable: false,
-        problem: "the file is empty",
+        problem: "no JSON",
       });
     }
   });
 
-  test("a truncated or garbled file is unreadable", async () => {
-    const read = await readJsonList(
-      fakeDeps({ read: () => Promise.resolve('[{"id":"rx-v6a-2b3c","ip":"10.0.0.5"},{"id":"wx-0') }),
+  test("a truncated or garbled file is unreadable", () => {
+    const read = readJsonList(
+      fakeDeps({ read: () => fileWith('[{"id":"rx-v6a-2b3c","ip":"10.0.0.5"},{"id":"wx-0') }),
       isString,
     );
     expect(read.readable).toBe(false);
     expect(read.items).toEqual([]);
   });
 
-  test("a file that holds no list is unreadable", async () => {
-    await expect(readJsonList(fakeDeps({ read: () => Promise.resolve('{"id":"x"}') }), isString)).resolves.toEqual({
+  test("a file that holds no list is unreadable", () => {
+    expect(readJsonList(fakeDeps({ read: () => fileWith('{"id":"x"}') }), isString)).toEqual({
       items: [],
       readable: false,
       problem: "the file holds no list",
     });
   });
 
-  test("a list keeps its usable entries and is readable", async () => {
-    await expect(
-      readJsonList(fakeDeps({ read: () => Promise.resolve('["a", 1, null, "b"]') }), isString),
-    ).resolves.toEqual({ items: ["a", "b"], readable: true });
+  test("a list keeps its usable entries and is readable", () => {
+    expect(readJsonList(fakeDeps({ read: () => fileWith('["a", 1, null, "b"]') }), isString)).toEqual({
+      items: ["a", "b"],
+      readable: true,
+    });
   });
 });
 
 describe("readDiscovered", () => {
-  test("returns [] when the store file does not exist, and says nothing about it", async () => {
+  test("returns [] when the store file does not exist, and says nothing about it", () => {
     const unreadable = vi.fn();
-    expect(await readDiscovered(fakeDeps({ read: () => Promise.resolve(undefined) }), unreadable)).toEqual([]);
+    expect(readDiscovered(fakeDeps({ read: () => ({}) }), unreadable)).toEqual([]);
     expect(unreadable).not.toHaveBeenCalled();
   });
 
-  test("returns [] on corrupt JSON — and tells the caller it could not be read", async () => {
+  test("returns [] on corrupt JSON — and tells the caller it could not be read", () => {
     const unreadable = vi.fn();
-    expect(await readDiscovered(fakeDeps({ read: () => Promise.resolve("{not json") }), unreadable)).toEqual([]);
+    expect(readDiscovered(fakeDeps({ read: () => fileWith("{not json") }), unreadable)).toEqual([]);
     expect(unreadable).toHaveBeenCalledTimes(1);
   });
 
-  test("returns the stored records", async () => {
+  test("returns the stored records", () => {
     const raw = JSON.stringify([{ id: "Living", ip: "1.1.1.1" }]);
-    expect(await readDiscovered(fakeDeps({ read: () => Promise.resolve(raw) }))).toEqual([
-      { id: "Living", ip: "1.1.1.1" },
-    ]);
+    expect(readDiscovered(fakeDeps({ read: () => fileWith(raw) }))).toEqual([{ id: "Living", ip: "1.1.1.1" }]);
   });
 
-  test("returns [] when the content is not an array", async () => {
-    expect(await readDiscovered(fakeDeps({ read: () => Promise.resolve('{"id":"x","ip":"y"}') }))).toEqual([]);
+  test("returns [] when the content is not an array", () => {
+    expect(readDiscovered(fakeDeps({ read: () => fileWith('{"id":"x","ip":"y"}') }))).toEqual([]);
   });
 
-  test("drops entries without a string id and ip", async () => {
+  test("drops entries without a string id and ip", () => {
     const raw = JSON.stringify([{ id: "Living", ip: "1.1.1.1" }, { id: "NoIp" }, { ip: "2.2.2.2" }, 42]);
-    expect(await readDiscovered(fakeDeps({ read: () => Promise.resolve(raw) }))).toEqual([
-      { id: "Living", ip: "1.1.1.1" },
-    ]);
-  });
-});
-
-describe("writeDiscovered", () => {
-  test("writes the records as JSON and says so", async () => {
-    const deps = fakeDeps();
-    await expect(writeDiscovered(deps, [{ id: "Living", ip: "1.1.1.1" }])).resolves.toBe(true);
-    expect(deps.written).toEqual([JSON.stringify([{ id: "Living", ip: "1.1.1.1" }])]);
-  });
-
-  test("swallows a write failure and reports it", async () => {
-    const deps = fakeDeps({
-      write: () => {
-        return Promise.reject(new Error("disk full"));
-      },
-    });
-    await expect(writeDiscovered(deps, [{ id: "Living", ip: "1.1.1.1" }])).resolves.toBe(false);
+    expect(readDiscovered(fakeDeps({ read: () => fileWith(raw) }))).toEqual([{ id: "Living", ip: "1.1.1.1" }]);
   });
 });
 
@@ -128,103 +122,107 @@ describe("writeDiscovered", () => {
 // admits one again (a delete writes `excluded.json` since 2.12.0). Both halves used to be
 // replaced by a mock in each of their two callers, so nothing ever ran this code.
 describe("readIgnored", () => {
-  test("returns the stored ids", async () => {
+  test("returns the stored ids", () => {
     const raw = JSON.stringify(["Living", "Kitchen"]);
-    expect(await readIgnored(fakeDeps({ read: () => Promise.resolve(raw) }))).toEqual(["Living", "Kitchen"]);
+    expect(readIgnored(fakeDeps({ read: () => fileWith(raw) }))).toEqual(["Living", "Kitchen"]);
   });
 
-  test("returns [] when the store file does not exist", async () => {
-    expect(await readIgnored(fakeDeps({ read: () => Promise.resolve(undefined) }))).toEqual([]);
+  test("returns [] when the store file does not exist", () => {
+    expect(readIgnored(fakeDeps({ read: () => ({}) }))).toEqual([]);
   });
 
-  test("returns [] on corrupt JSON, and tells the caller", async () => {
+  test("returns [] on corrupt JSON, and tells the caller", () => {
     const unreadable = vi.fn();
-    expect(await readIgnored(fakeDeps({ read: () => Promise.resolve("[not json") }), unreadable)).toEqual([]);
+    expect(readIgnored(fakeDeps({ read: () => fileWith("[not json") }), unreadable)).toEqual([]);
     expect(unreadable).toHaveBeenCalledTimes(1);
   });
 
-  test("returns [] when the read itself fails, and tells the caller why", async () => {
+  test("returns [] when the read itself fails, and tells the caller why", () => {
     const unreadable = vi.fn();
-    const deps = fakeDeps({ read: () => Promise.reject(new Error("permission denied")) });
-    expect(await readIgnored(deps, unreadable)).toEqual([]);
+    const deps = fakeDeps({ read: () => ({ error: "permission denied" }) });
+    expect(readIgnored(deps, unreadable)).toEqual([]);
     expect(unreadable).toHaveBeenCalledWith("permission denied");
   });
 
-  test("returns [] when the content is not an array", async () => {
-    expect(await readIgnored(fakeDeps({ read: () => Promise.resolve('{"id":"Living"}') }))).toEqual([]);
+  test("returns [] when the content is not an array", () => {
+    expect(readIgnored(fakeDeps({ read: () => fileWith('{"id":"Living"}') }))).toEqual([]);
   });
 
-  test("drops entries that are not strings", async () => {
+  test("drops entries that are not strings", () => {
     const raw = JSON.stringify(["Living", 42, null, { id: "Kitchen" }, "Bath"]);
-    expect(await readIgnored(fakeDeps({ read: () => Promise.resolve(raw) }))).toEqual(["Living", "Bath"]);
+    expect(readIgnored(fakeDeps({ read: () => fileWith(raw) }))).toEqual(["Living", "Bath"]);
   });
 });
 
 describe("writeIgnored", () => {
-  test("writes the ids as JSON", async () => {
+  test("writes the ids as JSON", () => {
     const deps = fakeDeps();
-    await expect(writeIgnored(deps, ["Living", "Kitchen"])).resolves.toBe(true);
-    expect(deps.written).toEqual([JSON.stringify(["Living", "Kitchen"])]);
+    expect(writeIgnored(deps, ["Living", "Kitchen"])).toBe(true);
+    expect(deps.written).toEqual([["Living", "Kitchen"]]);
   });
 
-  test("stores each id once — a rewrite never duplicates an entry", async () => {
+  test("stores each id once — a rewrite never duplicates an entry", () => {
     const deps = fakeDeps();
-    await writeIgnored(deps, ["Living", "Kitchen", "Living"]);
-    expect(deps.written).toEqual([JSON.stringify(["Living", "Kitchen"])]);
+    writeIgnored(deps, ["Living", "Kitchen", "Living"]);
+    expect(deps.written).toEqual([["Living", "Kitchen"]]);
   });
 
-  test("swallows a write failure and reports it", async () => {
-    const deps = fakeDeps({ write: () => Promise.reject(new Error("disk full")) });
-    await expect(writeIgnored(deps, ["Living"])).resolves.toBe(false);
+  test("swallows a write failure and reports it", () => {
+    const deps = fakeDeps({
+      write: () => {
+        throw new Error("disk full");
+      },
+    });
+    expect(writeIgnored(deps, ["Living"])).toBe(false);
   });
 });
 
 describe("readExcluded", () => {
-  test("reads the stored entries", async () => {
-    const deps = fakeDeps({ read: () => Promise.resolve(JSON.stringify([{ id: "RX-V685", ip: "192.168.1.20" }])) });
-    await expect(readExcluded(deps)).resolves.toEqual([{ id: "RX-V685", ip: "192.168.1.20" }]);
+  test("reads the stored entries", () => {
+    const deps = fakeDeps({ read: () => fileWith(JSON.stringify([{ id: "RX-V685", ip: "192.168.1.20" }])) });
+    expect(readExcluded(deps)).toEqual([{ id: "RX-V685", ip: "192.168.1.20" }]);
   });
 
-  test("starts empty on a missing, corrupt or non-list file — the last two told as unreadable", async () => {
+  test("starts empty on a missing, corrupt or non-list file — the last two told as unreadable", () => {
     const unreadable = vi.fn();
-    await expect(readExcluded(fakeDeps(), unreadable)).resolves.toEqual([]);
+    expect(readExcluded(fakeDeps(), unreadable)).toEqual([]);
     expect(unreadable).not.toHaveBeenCalled();
-    await expect(readExcluded(fakeDeps({ read: () => Promise.resolve("{nope") }), unreadable)).resolves.toEqual([]);
-    await expect(readExcluded(fakeDeps({ read: () => Promise.resolve('{"id":"x"}') }), unreadable)).resolves.toEqual(
-      [],
-    );
+    expect(readExcluded(fakeDeps({ read: () => fileWith("{nope") }), unreadable)).toEqual([]);
+    expect(readExcluded(fakeDeps({ read: () => fileWith('{"id":"x"}') }), unreadable)).toEqual([]);
     expect(unreadable).toHaveBeenCalledTimes(2);
   });
 
-  test("starts empty when the read itself rejects, and tells the caller", async () => {
+  test("starts empty when the read itself rejects, and tells the caller", () => {
     const unreadable = vi.fn();
-    await expect(
-      readExcluded(fakeDeps({ read: () => Promise.reject(new Error("EACCES")) }), unreadable),
-    ).resolves.toEqual([]);
+    expect(readExcluded(fakeDeps({ read: () => ({ error: "EACCES" }) }), unreadable)).toEqual([]);
     expect(unreadable).toHaveBeenCalledWith("EACCES");
   });
 
-  test("drops entries without a string id", async () => {
+  test("drops entries without a string id", () => {
     const deps = fakeDeps({
-      read: () => Promise.resolve(JSON.stringify([{ ip: "1.2.3.4" }, { id: 5 }, { id: "ok" }])),
+      read: () => fileWith(JSON.stringify([{ ip: "1.2.3.4" }, { id: 5 }, { id: "ok" }])),
     });
-    await expect(readExcluded(deps)).resolves.toEqual([{ id: "ok" }]);
+    expect(readExcluded(deps)).toEqual([{ id: "ok" }]);
   });
 });
 
 describe("writeExcluded", () => {
-  test("stores each id once, the later entry wins", async () => {
+  test("stores each id once, the later entry wins", () => {
     const deps = fakeDeps();
-    await writeExcluded(deps, [
+    writeExcluded(deps, [
       { id: "a", ip: "1.1.1.1" },
       { id: "a", ip: "2.2.2.2" },
     ]);
-    expect(deps.written).toEqual([JSON.stringify([{ id: "a", ip: "2.2.2.2" }])]);
+    expect(deps.written).toEqual([[{ id: "a", ip: "2.2.2.2" }]]);
   });
 
-  test("swallows a write failure and reports it", async () => {
-    const deps = fakeDeps({ write: () => Promise.reject(new Error("disk")) });
-    await expect(writeExcluded(deps, [{ id: "a" }])).resolves.toBe(false);
+  test("swallows a write failure and reports it", () => {
+    const deps = fakeDeps({
+      write: () => {
+        throw new Error("disk");
+      },
+    });
+    expect(writeExcluded(deps, [{ id: "a" }])).toBe(false);
   });
 });
 

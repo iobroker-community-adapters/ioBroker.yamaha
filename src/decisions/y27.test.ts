@@ -21,12 +21,11 @@ vi.mock("@iobroker/adapter-core", () => ({
 
 vi.mock("../lib/discovered-store", () => ({
   isExcluded: () => false,
-  readDiscovered: vi.fn(() => Promise.resolve([{ id: "wx-030-2b3c", ip: "10.0.0.5" }])),
-  writeDiscovered: vi.fn(() => Promise.resolve()),
-  readIgnored: vi.fn(() => Promise.resolve([])),
-  writeIgnored: vi.fn(() => Promise.resolve()),
-  readExcluded: vi.fn(() => Promise.resolve([])),
-  writeExcluded: vi.fn(() => Promise.resolve()),
+  readDiscovered: vi.fn(() => []),
+  readIgnored: vi.fn(() => []),
+  writeIgnored: vi.fn(() => true),
+  readExcluded: vi.fn(() => []),
+  writeExcluded: vi.fn(() => true),
 }));
 vi.mock("../lib/discovered-store-deps", () => ({
   discoveredStoreDeps: () => ({}),
@@ -38,6 +37,8 @@ import * as mainModule from "../main";
 const { Yamaha } = mainModule as unknown as { Yamaha: new () => ioBroker.Adapter };
 import { YamahaDeviceManagement } from "../device-management";
 import { buildDeviceForm } from "../device-management-helpers";
+import { deviceListsOf } from "../lib/device-list";
+import { deviceStoresOf } from "../lib/device-stores";
 import type { DeviceRecord } from "../lib/types";
 
 type ConfigItem = { type?: string; label?: string; options?: Array<{ value: string }>; default?: string };
@@ -108,17 +109,37 @@ describe("Y-27 the device search is a setting: mixed, manual only or automatic o
   });
 
   test("a found card and a typed card look alike: no marker, the same actions", async () => {
-    const dm = new YamahaDeviceManagement({
+    // The device list as the device objects carry it: one device typed, one found.
+    const objects = [
+      {
+        _id: "yamaha.0.rx-v473",
+        type: "device",
+        common: { name: "rx-v473" },
+        native: { entered: { name: "rx-v473", ip: "10.0.0.8" } },
+      },
+      {
+        _id: "yamaha.0.wx-030-2b3c",
+        type: "device",
+        common: { name: "wx-030-2b3c" },
+        native: { found: { ip: "10.0.0.5" } },
+      },
+    ];
+    const adapter = {
       namespace: "yamaha.0",
       log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
       on: vi.fn(),
       getForeignObjectAsync: vi.fn((id: string) =>
-        Promise.resolve(
-          id === "system.adapter.yamaha.0" ? { native: { devices: [{ id: "rx-v473", ip: "10.0.0.8" }] } } : null,
-        ),
+        Promise.resolve(structuredClone(objects.find(object => object._id === id)) ?? null),
       ),
       getForeignStateAsync: vi.fn(() => Promise.resolve(null)),
-    } as never);
+      getDevicesAsync: vi.fn(() => Promise.resolve(structuredClone(objects))),
+    };
+    const stores = deviceStoresOf(adapter as never, {
+      read: async () => deviceListsOf(await adapter.getDevicesAsync(), "yamaha.0").found,
+      put: () => Promise.resolve(),
+      drop: () => Promise.resolve(),
+    });
+    const dm = new YamahaDeviceManagement({ ...adapter, stores } as never);
     const cards: Array<{ id: string; indicators: Array<{ id: string }>; actions: Array<{ id: string }> }> = [];
     await (dm as unknown as { loadDevices(ctx: unknown): Promise<void> }).loadDevices({
       addDevice: (card: (typeof cards)[number]) => cards.push(card),

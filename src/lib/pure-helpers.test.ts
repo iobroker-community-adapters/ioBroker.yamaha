@@ -14,6 +14,7 @@ import {
   legacyDeviceRow,
   mergeDiscovered,
   childlessChannelIds,
+  deviceRows,
   neverWrittenStateIds,
   labelRankOf,
   nextDeviceLabel,
@@ -452,6 +453,46 @@ describe("parseDevices — migrated rows", () => {
       "manual",
       "manual",
     ]);
+  });
+});
+
+describe("deviceRows — the rows of a device list with their ids", () => {
+  test("keeps the name a row carries, so the takeover can tell the 0.5.4 receiver from a typed row", () => {
+    expect(
+      deviceRows([
+        { id: "rx-v685-2b3c", name: "rx-v685-2b3c", ip: "10.0.0.8" },
+        { name: "192.168.1.10", ip: "192.168.1.20" },
+        { ip: "10.0.0.9" },
+      ]),
+    ).toEqual([
+      { id: "rx-v685-2b3c", name: "rx-v685-2b3c", ip: "10.0.0.8" },
+      { id: "192_168_1_10", name: "192.168.1.10", ip: "192.168.1.20" },
+      { id: "10_0_0_9", ip: "10.0.0.9" },
+    ]);
+  });
+
+  test("drops invalid rows and the second row of an id, and says which", () => {
+    const onCollision = vi.fn();
+    expect(
+      deviceRows(
+        [
+          { ip: "" },
+          { name: "Info", ip: "10.0.0.1", id: "info" },
+          { name: "a", ip: "10.0.0.2" },
+          { name: "a", ip: "10.0.0.3" },
+        ],
+        onCollision,
+      ),
+    ).toEqual([{ id: "a", name: "a", ip: "10.0.0.2" }]);
+    expect(onCollision.mock.calls).toEqual([
+      ["Info", "info"],
+      ["a", "a"],
+    ]);
+  });
+
+  test("anything but a list holds no rows", () => {
+    expect(deviceRows(undefined)).toEqual([]);
+    expect(deviceRows({ ip: "10.0.0.1" })).toEqual([]);
   });
 });
 

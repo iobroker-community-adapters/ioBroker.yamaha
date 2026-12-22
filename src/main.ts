@@ -6,6 +6,7 @@ import { attemptDevice } from "./lib/attempt-device";
 import { isIPv4, resolveIPv4, searchInterfaces } from "./lib/network-interfaces";
 import { chosenAddress } from "./lib/network-address";
 import { decideSourceAddress, sourceAddress } from "./lib/source-address";
+import { HOST_HOLD } from "./lib/host-hold";
 import { isGroupEnabled } from "./lib/catalog/groups";
 import { qualifiedName } from "./lib/catalog/qualified-name";
 import type { ObjectDef } from "./lib/catalog/types";
@@ -20,16 +21,17 @@ import {
   type LabelRank,
   labelRankOf,
   formDiffers,
+  deviceRows,
+  type DeviceRow,
+  isDottedQuad,
   legacyDeviceRow,
   mergeDiscovered,
   neverWrittenStateIds,
   nextDeviceLabel,
   parseDevices,
-  rowDeviceId,
   sanitizeId,
   unionDevices,
   renamedObjectIds,
-  renamedTableRows,
   staleObjects,
   stripNamespace,
   writeOnlyStateIds,
@@ -48,7 +50,9 @@ import { tName } from "./lib/i18n";
 import { withValueLabels } from "./lib/catalog/state-labels";
 import { discoverYamaha, probeDescription, type DiscoveredDevice } from "./lib/discovery";
 import { SsdpListener, type SsdpNotify } from "./lib/ssdp-listener";
-import { isExcluded } from "./lib/discovered-store";
+import { isExcluded, readDiscovered } from "./lib/discovered-store";
+import { discoveredStoreDeps } from "./lib/discovered-store-deps";
+import { deviceListsOf, storedFound, type DeviceLists, type EnteredDevice } from "./lib/device-list";
 import { type DeviceStores, deviceStoresOf, rememberedDevices } from "./lib/device-stores";
 import { identityFrom, mergeIdentity, sameDevice, storedIdentity, type DeviceIdentity } from "./lib/device-identity";
 import { YxcPushReceiver } from "./lib/yxc/push-receiver";
@@ -122,20 +126,19 @@ function profileText(profiles: Record<string, unknown> | undefined, deviceId: st
 /**
  * Instance settings an earlier release declared and this one no longer reads. js-controller adds a
  * missing key on an update but never removes one, so each stayed in every installation for good.
- * Where the code still takes a value over, that happens BEFORE the drop: `ip` becomes the device
- * table row (`carryLegacyDevice`), `group_zones` folds into `group_multiroom`
- * (`foldGroupZones`), and the 2.8.0 `volumeAsPercent` switch is first written down at every existing
+ * Where the code still takes a value over, that happens BEFORE the drop: `group_zones` folds into
+ * `group_multiroom` (`foldGroupZones`), and the 2.8.0 `volumeAsPercent` switch is first written down at every existing
  * device object as its own answer (`handOverVolumePercent`) — while a known device has no object yet,
- * the key stays and is dropped on a later start. The chosen interface moves from `networkInterface` onto `bind`, the
- * one interface the admin's port-conflict check reads (fleet standard "one interface", check listen-port-declaration R9);
- * an empty one becomes "0.0.0.0", since the admin skips an instance whose `bind` is empty.
+ * the key stays and is dropped on a later start. The device list goes its own way ({@link DEVICE_LIST_DROPS}). The
+ * chosen interface moves from `networkInterface` onto `bind`, the one interface the admin's port-conflict check reads
+ * (fleet standard "one interface", check listen-port-declaration R9); an empty one becomes "0.0.0.0", since the admin
+ * skips an instance whose `bind` is empty.
  */
 const NATIVE_KEY_MIGRATIONS: NativeKeyMigration[] = [
   { from: "networkInterface", to: "bind", coerce: v => (typeof v === "string" && v.trim()) || "0.0.0.0" },
   { drop: "elapsedInterval" }, // 0.1.x — the play-time poll
   { drop: "webserverEnabled" }, // 0.1.x — the built-in web server
   { drop: "webserverPort" }, // 0.1.x — its port
-  { drop: "ip" }, // 0.5.x — the single receiver's address
   { drop: "intervall" }, // 0.5.x — the XML poll interval, now `xmlPollInterval`
   { drop: "refreshOnRealtime" }, // 0.5.x — realtime refresh
   { drop: "useRealtime" }, // 0.5.x — realtime events
@@ -148,6 +151,16 @@ const NATIVE_KEY_MIGRATIONS: NativeKeyMigration[] = [
   { commonDrop: "materialize" }, // since 0.3.21 — the admin page is jsonConfig
   { commonDrop: "messagebox" }, // since 0.1.0 — `supportedMessages` declares what the adapter receives
   { commonDrop: "nondeletable" }, // since 0.0.2 — an instance must be deletable
+];
+
+/**
+ * The device list of the versions before 3.5.0 in the instance settings — dropped only once its devices stand in their
+ * device objects (`takeOverDeviceLists`); until then every start moves them again.
+ */
+const DEVICE_LIST_DROPS: NativeKeyMigration[] = [
+  { drop: "devices" }, // until 3.3.0 — the device table
+  { drop: "ip" }, // 0.5.x — the single receiver's address
+  { drop: "IP" }, // 0.5.x of older installations — the same address
 ];
 
 /** The three transports in attempt order — also the per-transport `info.transports.*` state ids. */
@@ -265,6 +278,10 @@ class Yamaha extends utils.Adapter {
   private readonly resolvedHosts = this.perDevice.map<string>();
   /** Whether the network search runs in this instance — see {@link searchesTheNetwork}. */
   private discovering = false;
+  /** The devices entered by hand (typed, or the 0.5.4 receiver), as their device objects carry them (`device-list.ts`). */
+  private enteredRows: Array<DeviceRow & { id: string }> = [];
+  /** The device manager changed the device list before this start had its push receiver — followed at its end. */
+  private listChangedEarly = false;
   /**
    * The devices deleted in this session. A search that was already in flight when the card was
    * deleted read the stores BEFORE the exclusion was written — without this set it would
@@ -323,6 +340,8 @@ class Yamaha extends utils.Adapter {
    * adapter is shutting down", seen live on the 1.7.0 upgrade restart).
    */
   private unloading = false;
+  /** Gives the host hold back the timers this instance lent it (`HOST_HOLD.attach`) — called in onUnload. */
+  private releaseHostHold: (() => void) | undefined;
   /**
    * Every datapoint that existed when this run started, filled ONCE before the cleanup and
    * before any device connects. Without it the balance below would report the whole tree as
@@ -437,14 +456,19 @@ class Yamaha extends utils.Adapter {
   });
 
   /**
-   * The ONE owner of the three lists in the instance data directory (found, deleted, 2.x-deleted devices) — for this
-   * adapter and its device manager alike; every read and change goes through its one chain (review 2026-10-05,
-   * A2/A28/A31). Made at first use: the data directory and the log are the adapter's from onReady on.
+   * The ONE owner of the three lists (the found devices in their device objects, the deleted and the 2.x-deleted ones in
+   * the instance data directory) — for this adapter and its device manager alike; every read and change goes through its
+   * one chain (review 2026-10-05, A2/A28/A31). Made at first use: the data directory and the log are the adapter's from
+   * onReady on.
    *
    * @returns the store owner
    */
-  private get stores(): DeviceStores {
-    this.storeOwner ??= deviceStoresOf(this);
+  public get stores(): DeviceStores {
+    this.storeOwner ??= deviceStoresOf(this, {
+      read: async () => (await this.readDeviceLists()).found,
+      put: record => this.putFound(record),
+      drop: id => this.dropFound(id),
+    });
     return this.storeOwner;
   }
 
@@ -542,18 +566,17 @@ class Yamaha extends utils.Adapter {
 
   /**
    * The instance settings a report shows: the switches that change behaviour, never an address (the
-   * device table only by its size).
+   * devices entered by hand only by their number).
    *
    * @returns the settings
    */
   private diagnosticsConfig(): Record<string, unknown> {
     const config = this.config;
-    const rows = Array.isArray(config.devices) ? config.devices : [];
     return {
       discovery: config.discovery,
       bindSet: chosenAddress(config.bind) !== undefined,
       xmlPollInterval: config.xmlPollInterval,
-      deviceTableRows: rows.length,
+      enteredDevices: this.enteredRows.length,
       groups: Object.fromEntries(Object.entries(config).filter(([key]) => key.startsWith("group_"))),
     };
   }
@@ -592,8 +615,13 @@ class Yamaha extends utils.Adapter {
       // From here on the diagnostics report's log ring hears every line, debug included — as early as the fleet check
       // i18n-before-messages allows (I18n.init stays the first statement; plan „Diagnosebericht“, Y6).
       this.logRing.hook(this.log);
+      // A call that waits for its place in a receiver's HTTP windows wakes on this instance's timers (round 171).
+      this.releaseHostHold = HOST_HOLD.attach({
+        schedule: (cb, ms) => (this.unloading ? undefined : this.setTimeout(cb, ms)),
+        cancel: handle => this.clearTimeout(handle as ioBroker.Timeout | undefined),
+      });
       // The device cards — dm-utils registers itself for the admin's messages in its constructor, nothing reads it here.
-      new YamahaDeviceManagement(this, this.stores);
+      new YamahaDeviceManagement(this);
       // The admin's diagnostics card gets its answers.
       this.on("message", obj => void this.onMessage(obj));
       this.log.info('starting — a "ready" message will follow for each device');
@@ -612,10 +640,8 @@ class Yamaha extends utils.Adapter {
       // Every change to the instance object restarts the instance (js-controller 7.2.2, objects `change`
       // handler: stopInstance, start again after stopTimeout + 2.5 s) — whatever runs after such a write
       // in the same start is cut off. So everything this start has to change in its own settings goes
-      // into ONE write, and that write ends the start (audit 2026-09-29, A23/A36): the carried-over
-      // 0.5.4 row and the folded zones toggle (in memory here), the table rows of moved devices, and
-      // the settings earlier releases declared.
-      const legacyRow = this.carryLegacyDevice();
+      // into ONE write, and that write ends the start (audit 2026-09-29, A23/A36): the folded zones toggle (in memory
+      // here), the device list once it stands in the device objects, and the settings earlier releases declared.
       const zonesOn = this.foldGroupZones();
       // The installation's language, for the MusicCast menus (C48) — read once; a failed read keeps English.
       try {
@@ -625,35 +651,39 @@ class Yamaha extends utils.Adapter {
       } catch {
         this.systemLanguage = undefined;
       }
-      // Before anything reads a device id: the table rows and the discovery store come out of it
-      // carrying the ids the trees now live under, and the cleanup below never sees an old one.
-      const { listing: unmoved, rows: movedRows } = await this.migrateDeviceIds();
+      // Before anything reads a device id: the device list moves out of the settings into the device objects (once,
+      // since 3.5.0), then the ids move — every device object carries its place in the list along —, and the cleanup
+      // below never sees an old one.
+      const listMoved = await this.takeOverDeviceLists();
       // Stopped while this start still runs (compact mode: the host process lives on): every section below that
       // opens something — sockets, subscriptions, devices, timers — is skipped, or it would stay bound in the host
       // with nothing left to close it (review 2026-10-05, A12). Checked after every wait.
       if (this.unloading) {
         return;
       }
-      if (await this.migrateInstanceSettings(legacyRow ? this.config.devices : movedRows, zonesOn)) {
+      const { listing: unmoved } = await this.migrateDeviceIds();
+      if (this.unloading) {
+        return;
+      }
+      const entered = await this.readEnteredDevices();
+      if (await this.migrateInstanceSettings(listMoved, zonesOn)) {
         return; // the host restarts the instance with the migrated settings
       }
-      // The running set is the UNION of the device table and the discovery store, and whether
-      // the network search runs at all is its own setting. Until 2.9.0 the table WAS the switch
+      // The running set is the UNION of the devices entered by hand and the found ones, and whether
+      // the network search runs at all is its own setting. Until 2.9.0 the device table WAS the switch
       // — filled meant manual, empty meant auto — so the two could never be combined, and
       // turning a single discovered device into a manual one dropped every other one from the
       // run (their trees went with them). XML/pre-2010 devices never answer SSDP, so they are
       // always added by hand; that is exactly the case the mixed mode exists for.
-      const configured = parseDevices(this.config.devices, (dropped, takenId) =>
-        this.log.warn(`device "${dropped}" skipped — its object id "${takenId}" is already used by another device`),
-      );
+      const configured = entered ?? [];
       // The 2.8.0 instance-wide percent switch: read from the instance OBJECT, not from
       // `this.config`. The key is out of the config schema now, so `this.config` is no longer a
       // source to build on — the object still carries what the user chose.
       const instance = await this.getForeignObjectAsync(`system.adapter.${this.namespace}`);
       this.legacyVolumePercent =
         (instance?.native as { volumeAsPercent?: unknown } | undefined)?.volumeAsPercent === true;
-      // One read of the stores for the whole start: the remembered devices the user did not delete, and whether the
-      // discovery store could be read at all (review 2026-10-05, A2/A31).
+      // One read of the stores for the whole start: the found devices the user did not delete, and whether they could
+      // be read at all (review 2026-10-05, A2/A31).
       const remembered = await this.loadRemembered();
       if (this.unloading) {
         return;
@@ -675,18 +705,21 @@ class Yamaha extends utils.Adapter {
       for (const device of devices) {
         this.knownDeviceIps.add(device.ip);
       }
-      // Devices the discovery store still remembers while the search is off. They do not run
+      // Found devices while the search is off. They do not run
       // this time, but the user never deleted them — so their trees stay and they are stamped
       // offline instead. Until 2.9.1 the first hand-entered receiver silently took every found
       // one's object tree with it, recordings and VIS bindings included.
       const runningIds = new Set(devices.map(device => device.id));
       const idle = this.discovering ? [] : remembered.records.filter(device => !runningIds.has(device.id));
-      // Every device the discovery store remembers keeps its tree, whether it runs this time or not —
-      // and when the store cannot be read, no remembered tree is judged at all: an unreadable store is no
-      // proof that a device is gone, and a found device whose address a typed row took over is not gone
-      // either (it is in the store, not in the running set). A device the user deleted is not remembered,
-      // even when a failed write left it in the store (review 2026-10-05, A31).
-      const keep = remembered.readable ? new Set(remembered.records.map(device => device.id)) : undefined;
+      // Every found device keeps its tree, whether it runs this time or not — and when the device list cannot be read,
+      // or did not move into the device objects whole, no remembered tree is judged at all: an unreadable list is no
+      // proof that a device is gone, and a found device whose address a typed one took over is not gone either (it is
+      // found, not in the running set). A device the user deleted is not remembered, even when a failed write left its
+      // entry behind (review 2026-10-05, A31).
+      const keep =
+        listMoved && entered !== undefined && remembered.readable
+          ? new Set(remembered.records.map(device => device.id))
+          : undefined;
       // Before the cleanup and before any device connects — see knownDatapoints. The listing
       // is read once and handed on: the cleanup runs on the very same tree.
       const listing = await this.snapshotExistingDatapoints(unmoved);
@@ -728,7 +761,7 @@ class Yamaha extends utils.Adapter {
           this.log.error(`${device.id}: could not be set up (${errText(e)}) — the other devices continue`);
         }
       }
-      // After the table rows, like the search: an announcement is read against the RUNNING set —
+      // After the entered devices, like the search: an announcement is read against the RUNNING set —
       // heard before, a moved device was taken for a stranger (audit 2026-09-24, A8).
       if (this.discovering && !this.unloading) {
         await this.startSsdpListener();
@@ -744,6 +777,11 @@ class Yamaha extends utils.Adapter {
         void this.discoverAdditionalDevices(pushReceiver);
       }
       this.scheduleIdleSearch();
+      // The device manager changed the list while this start was still on its way (see listChangedEarly).
+      if (this.listChangedEarly) {
+        this.listChangedEarly = false;
+        void this.deviceListChanged();
+      }
     } catch (e) {
       this.log.error(`onReady failed: ${errText(e)}`);
     }
@@ -917,9 +955,8 @@ class Yamaha extends utils.Adapter {
 
   /**
    * Bring the running set in line with what a search (or a NOTIFY probe) established: start a
-   * device that is not supervised yet, move one that answers at a NEW address — and for a
-   * migrated table row, write the new address into the table (the instance restarts on it; the
-   * supervisor already runs at the new address until then).
+   * device that is not supervised yet, move one that answers at a NEW address — and for the 0.5.4
+   * receiver, write the new address into its device object.
    *
    * @param merged the records the search established (`absorbFinds`)
    * @param pushReceiver the shared YXC push receiver
@@ -941,11 +978,7 @@ class Yamaha extends utils.Adapter {
           await this.startDevice(device, pushReceiver);
           touched.add(device.id);
         } else if (running.ip !== device.ip) {
-          const migrated = device.source === "migrated";
-          const tableNote = migrated ? "; updated the device table, the instance restarts on it" : "";
-          this.log.info(
-            `${device.id}: address changed from ${running.ip} to ${device.ip} — reconnecting it there${tableNote}`,
-          );
+          this.log.info(`${device.id}: address changed from ${running.ip} to ${device.ip} — reconnecting it there`);
           this.knownDeviceIps.delete(running.ip);
           // Wait for the old address's attempt in flight, as the delete does: a second
           // supervisor started next to a still-connecting one would have both writing info.*
@@ -959,8 +992,8 @@ class Yamaha extends utils.Adapter {
           }
           await this.startDevice(device, pushReceiver);
           touched.add(device.id);
-          if (migrated) {
-            await this.updateTableAddress(device.id, device.ip);
+          if (device.source === "migrated") {
+            await this.updateEnteredAddress(device.id, device.ip);
           }
         }
       } catch (e) {
@@ -975,33 +1008,20 @@ class Yamaha extends utils.Adapter {
   }
 
   /**
-   * Write a migrated row's new address into the device table. The row's NAME stays (it is the
-   * old address, and it marks the row as migrated — see `parseDevices`); only `ip` moves, and the
-   * row is found by its id (`rowDeviceId`: the stored one, or the one 2.x derived from the name).
-   * Writing the instance's native restarts the adapter — a rare event, once per DHCP change.
+   * Write the 0.5.4 receiver's new address into its device object. The entry's NAME stays (it is the
+   * old address, and it marks the device that follows its receiver — see `parseDevices`); only `ip` moves.
    *
-   * @param deviceId the row's id
+   * @param deviceId the device's id
    * @param ip the address the search proved
    */
-  private async updateTableAddress(deviceId: string, ip: string): Promise<void> {
-    const instanceId = `system.adapter.${this.namespace}`;
-    const instance = await this.getForeignObjectAsync(instanceId);
-    // A delete in the meantime writes its own table — this write would put the row back.
-    if (this.removed.has(deviceId) || this.unloading) {
+  private async updateEnteredAddress(deviceId: string, ip: string): Promise<void> {
+    const row = this.enteredRows.find(entry => entry.id === deviceId);
+    // A delete in the meantime took the object — this write would make a bare one.
+    if (!row || this.removed.has(deviceId) || this.unloading) {
       return;
     }
-    const rows = (instance?.native as { devices?: unknown } | undefined)?.devices;
-    if (!Array.isArray(rows)) {
-      return;
-    }
-    const devices = rows.map(row => {
-      const entry = row as { id?: unknown; name?: unknown; ip?: unknown };
-      const rowIp = typeof entry.ip === "string" ? entry.ip : "";
-      return rowIp !== "" && rowDeviceId({ ...entry, ip: rowIp }) === deviceId
-        ? { ...entry, ip }
-        : { ...entry, ip: rowIp };
-    });
-    await this.extendForeignObjectAsync(instanceId, { native: { devices } });
+    row.ip = ip;
+    await this.writeDeviceObject(deviceId, { native: { entered: { name: row.name ?? deviceId, ip } } });
   }
 
   /**
@@ -1108,18 +1128,18 @@ class Yamaha extends utils.Adapter {
   /**
    * Whether this instance searches the network at all.
    *
-   * Three operating modes out of two independent things — this setting and the device table:
-   * `auto` searches while the table is empty (what every installation did before 2.9.0, so an
-   * update changes nothing by itself), `always` searches next to a filled table (mixed mode),
-   * `never` runs the table alone. The setting is three-valued on purpose: a checkbox would need
+   * Three operating modes out of two independent things — this setting and the devices entered by hand:
+   * `auto` searches while none is entered (what every installation did before 2.9.0, so an
+   * update changes nothing by itself), `always` searches next to the entered ones (mixed mode),
+   * `never` runs the entered ones alone. The setting is three-valued on purpose: a checkbox would need
    * a default in `io-package.json`, and either value would be wrong for half the existing
    * installations — `auto` is right for all of them without writing anything.
    *
-   * "Empty" means: no row the user TYPED. A migrated row (`{ name: ip, ip }`, written by the
-   * 0.5.4 upgrade) is not the user's decision to run the table alone — and it follows the
+   * "None" means: no device the user TYPED. The 0.5.4 receiver (`{ name: ip, ip }`, carried over on the
+   * upgrade) is not the user's decision to run the entered devices alone — and it follows the
    * device to a new address only through the search, so the search must stay on for it.
    *
-   * @param configured the records the instance's table holds
+   * @param configured the devices entered by hand
    * @returns whether the network search runs
    */
   private searchesTheNetwork(configured: readonly DeviceRecord[]): boolean {
@@ -1128,14 +1148,14 @@ class Yamaha extends utils.Adapter {
   }
 
   /**
-   * The devices the discovery store remembers that the user did not delete, read once per start, and whether the store
-   * could be read at all. A record the user deleted that a failed write left in the store is pruned here, whatever the
+   * The found devices the user did not delete, read once per start, and whether their device objects could be read at
+   * all. A record the user deleted that a failed write left in the store is pruned here, whatever the
    * search mode: only the automatic search used to filter it, and with the search off it came back as an idle device
    * that kept its tree (review 2026-10-05, A31). A remembered device that does not run this time (search off) keeps its
    * objects — switching the search off is a configuration change, not a delete; only the card's delete button removes a
    * device.
    *
-   * @returns the remembered records, and whether `discovered.json` could be read
+   * @returns the remembered records, and whether the found devices could be read
    */
   private async loadRemembered(): Promise<{ records: DeviceRecord[]; readable: boolean }> {
     let remembered: { records: DeviceRecord[]; readable: boolean } = { records: [], readable: false };
@@ -1288,7 +1308,7 @@ class Yamaha extends utils.Adapter {
    * Take an identity a transport, the search or the stored object reported for a running device:
    * merge it into the record (the search matches on it), persist it at the device object
    * (`native.identity`, what the delete action reads), and — for a discovered device — write it
-   * into the discovery store so the next start's search knows it before any transport answers.
+   * into its found entry so the next start's search knows it before any transport answers.
    *
    * @param deviceId the id-safe device id
    * @param identity what was learned, if anything
@@ -1313,7 +1333,7 @@ class Yamaha extends utils.Adapter {
   }
 
   /**
-   * Carry a learned identity into the discovery store's record.
+   * Carry a learned identity into the found device's entry.
    *
    * @param deviceId the id-safe device id
    * @param identity the identity to store
@@ -1335,8 +1355,9 @@ class Yamaha extends utils.Adapter {
    * the exclusion list (`excluded.json`: id, address, identity) so a later search does not put it back.
    *
    * @param deviceId the id-safe device id
+   * @returns whether its object tree is gone
    */
-  public async removeDevice(deviceId: string): Promise<void> {
+  public async removeDevice(deviceId: string): Promise<boolean> {
     this.removed.add(deviceId);
     // A setup still writing the header would recreate what the delete below removes.
     await this.starting.get(deviceId)?.catch(() => undefined);
@@ -1372,16 +1393,19 @@ class Yamaha extends utils.Adapter {
     } catch (e) {
       this.log.debug(`${deviceId}: could not count its datapoints before the delete (${errText(e)})`);
     }
+    let gone = true;
     try {
       await this.deleteObject(deviceId, true);
       this.log.info(`${deviceId}: device deleted — removed ${removed} datapoint(s)`);
     } catch (e) {
+      gone = false;
       this.log.warn(`could not remove the object tree of "${deviceId}" (${errText(e)})`);
     }
     this.writeState("info.connection", [...this.deviceConnected.values()].some(Boolean));
     this.writeDeviceOverview();
     // The last device gone: nothing else would arm a search any more (audit 2026-09-24, A11).
     this.scheduleIdleSearch();
+    return gone;
   }
 
   /**
@@ -1985,8 +2009,8 @@ class Yamaha extends utils.Adapter {
    * ({@link settleDeviceTree}), never here.
    *
    * @param deviceIds the ids of the currently configured devices
-   * @param remembered every id the discovery store holds; undefined when it could not be read — then no
-   *   device tree is deleted at all
+   * @param remembered the ids of every found device the user did not delete; undefined when the device list could not be
+   *   read, or did not move into the device objects whole — then no device tree is deleted at all
    * @param listing the object tree as the datapoint snapshot just read it; read here when absent
    */
   private async cleanupStaleObjects(
@@ -2605,24 +2629,293 @@ class Yamaha extends utils.Adapter {
   }
 
   /**
-   * Carry over the previous adapter's single-device config into the device table — in memory. The
-   * old yamaha stored one receiver as `config.ip` (older installs: `config.IP`); the new adapter uses
-   * a `devices` table, so an upgraded instance would otherwise start with an empty table and lose its
-   * receiver. The row reaches the instance object in the one settings write of this start
-   * ({@link migrateInstanceSettings}), together with dropping the old key — left in place, deleting
-   * the migrated device emptied the table and the next start migrated it again (audit 2026-09-24, A5).
+   * The device list as the device objects carry it (`device-list.ts`) — one read of the device objects.
    *
-   * @returns the carried row, undefined when there was nothing to carry
+   * @returns the entered and the found devices
    */
-  private carryLegacyDevice(): { name: string; ip: string } | undefined {
-    // The keys read here (`ip`, `IP`) belong to the adapter before 1.0 and are in no type of this one.
-    const config = this.config as unknown as Record<string, unknown>;
-    const row = legacyDeviceRow(config);
-    if (row) {
-      config.devices = [row];
-      this.log.info(`carried the previous single-device config (${row.ip}) over into the device table`);
+  private async readDeviceLists(): Promise<DeviceLists> {
+    return deviceListsOf(await this.getDevicesAsync(), this.namespace);
+  }
+
+  /**
+   * Read the devices entered by hand off their device objects into {@link enteredRows}.
+   *
+   * @returns them as device records — undefined when the device objects could not be read
+   */
+  private async readEnteredDevices(): Promise<DeviceRecord[] | undefined> {
+    try {
+      this.enteredRows = deviceRows((await this.readDeviceLists()).entered);
+    } catch (e) {
+      this.log.warn(`the device list cannot be read (${errText(e)}) — no device object is removed this run`);
+      return undefined;
     }
-    return row;
+    return this.enteredDevices();
+  }
+
+  /**
+   * The devices entered by hand as device records.
+   *
+   * @returns the records
+   */
+  private enteredDevices(): DeviceRecord[] {
+    return parseDevices(this.enteredRows);
+  }
+
+  /**
+   * The one move of 3.5.0: the device list leaves the instance settings for the device objects (krobi 2026-11-05 22:46,
+   * Werkbank round 170) — writing an instance's settings restarts it, writing a device object restarts nothing. The rows
+   * of the device table, and the 0.5.4 adapter's single receiver (`config.ip`, older installations `config.IP`), go into
+   * `native.entered` of their objects — the table wins over what an object already carries, and a device the user
+   * deleted on its card stays deleted; the devices
+   * `discovered.json` remembers go into `native.found`, except the ones the user deleted. The file stays where it is and
+   * is never written again, so a return to 3.3.0 still finds it.
+   *
+   * The settings lose the list only when every object was written and `discovered.json` and both exclusion lists could
+   * be read (the one settings write of this start, {@link migrateInstanceSettings}); until then every start moves it
+   * again, and no device tree is deleted.
+   *
+   * @returns whether the device list stands in the device objects whole (true too when there was nothing to move)
+   */
+  private async takeOverDeviceLists(): Promise<boolean> {
+    const instance = await this.getForeignObjectAsync(`system.adapter.${this.namespace}`);
+    const native = (instance?.native ?? {}) as Record<string, unknown>;
+    const held = DEVICE_LIST_DROPS.some(
+      migration => "drop" in migration && native[migration.drop] !== undefined && native[migration.drop] !== null,
+    );
+    if (!held) {
+      return true; // a new installation, or a start after the move
+    }
+    let complete = true;
+    const legacy = legacyDeviceRow(native);
+    if (legacy) {
+      this.log.info(`carried the previous single-device config (${legacy.ip}) over into the device list`);
+    }
+    const rows = deviceRows(legacy ? [legacy] : native.devices, (dropped, takenId) =>
+      this.log.warn(`device "${dropped}" skipped — its object id "${takenId}" is already used by another device`),
+    );
+    // A settings page opened before the move saves the list of its moment back. A device the user deleted on its card
+    // since then stays deleted: its tree is gone and an exclusion names it. A row whose device still has its tree moves
+    // in whatever the lists say — 3.3.0 ran a typed row past an exclusion that could not be lifted. Such a row also wins
+    // over an address changed on the card since, as it did in 3.3.0, where the card wrote the same table: after the
+    // server pre-test the objects still carry the candidate's `entered`, and the restored table is the truth.
+    const now = await this.stores.read();
+    const exclusionsKnown = !now.unreadable.has("excluded") && !now.unreadable.has("ignored");
+    for (const row of rows) {
+      // A typed row carries its id as its name; the 0.5.4 receiver keeps its address — it marks the device that follows
+      // its receiver (`parseDevices`).
+      const name = row.name !== undefined && isDottedQuad(row.name) ? row.name : row.id;
+      try {
+        const exists = Boolean(await this.getObjectAsync(row.id));
+        if (!exists && exclusionsKnown && isExcluded(now.ignored, now.excluded, { id: row.id, ip: row.ip })) {
+          this.log.debug(`${row.id}: deleted on its card — not taken over from the settings`);
+          continue;
+        }
+        await this.putEntered(row.id, { name, ip: row.ip }, exists);
+      } catch (e) {
+        complete = false;
+        this.log.warn(
+          `${row.id}: could not move into its device object (${errText(e)}) — tried again on the next start`,
+        );
+      }
+    }
+    let fileRead = true;
+    const remembered = readDiscovered(discoveredStoreDeps(this), problem => {
+      fileRead = false;
+      this.log.warn(
+        `discovered.json cannot be read (${problem}) — the devices it remembers move into their objects once it can be read`,
+      );
+    });
+    let exclusionsRead = true;
+    const writes = await this.stores.update(now => {
+      // While an exclusion list cannot be read, a remembered device may be one the user deleted (review 2026-10-05, A28).
+      exclusionsRead = !now.unreadable.has("excluded") && !now.unreadable.has("ignored");
+      if (!exclusionsRead) {
+        return undefined;
+      }
+      const byId = new Map(now.discovered.map(record => [record.id, record]));
+      for (const record of remembered) {
+        if (
+          /^[A-Za-z0-9\-_]+$/.test(record.id) &&
+          !RESERVED_DEVICE_IDS.has(record.id) &&
+          !isExcluded(now.ignored, now.excluded, record)
+        ) {
+          byId.set(record.id, record);
+        }
+      }
+      return { discovered: [...byId.values()] };
+    });
+    const found = writes.discovered;
+    return (
+      complete && fileRead && exclusionsRead && (found === undefined || found === "written" || found === "unchanged")
+    );
+  }
+
+  /**
+   * Store a device entered by hand in its device object — `entered` with both keys, so the merge replaces it whole; the
+   * object is made when there is none.
+   *
+   * @param deviceId the device's id
+   * @param entered what the device object carries
+   * @param exists whether the device object is there already
+   */
+  private async putEntered(deviceId: string, entered: Required<EnteredDevice>, exists: boolean): Promise<void> {
+    await this.writeDeviceObject(deviceId, {
+      ...(exists ? {} : { type: "device", common: { name: deviceId } }),
+      native: { entered },
+    });
+  }
+
+  /**
+   * Store a found device in its device object (`native.found`, whole: a write of the whole object, as a key that the new
+   * record no longer carries leaves an object only that way). A device the search just found gets its object; an
+   * existing one keeps its name — the user's or the device's.
+   *
+   * @param record the record the search established
+   * @returns the write
+   */
+  private putFound(record: DeviceRecord): Promise<void> {
+    return this.chainDeviceWrite(record.id, async () => {
+      const found = storedFound(record);
+      const stored = (await this.getObjectAsync(record.id)) as ioBroker.DeviceObject | null | undefined;
+      if (!stored) {
+        await this.known.extend(record.id, {
+          type: "device",
+          common: { name: record.id },
+          native: { found },
+        });
+        return;
+      }
+      await this.known.replace(`${this.namespace}.${record.id}`, { ...stored, native: { ...stored.native, found } });
+    });
+  }
+
+  /**
+   * Take the found entry off a device object — the object and its tree stay; the start cleanup decides on them.
+   *
+   * @param deviceId the device's id
+   * @returns the write
+   */
+  private dropFound(deviceId: string): Promise<void> {
+    return this.chainDeviceWrite(deviceId, async () => {
+      const stored = (await this.getObjectAsync(deviceId)) as ioBroker.DeviceObject | null | undefined;
+      const native = stored?.native as Record<string, unknown> | undefined;
+      if (!stored || !native || native.found === undefined) {
+        return;
+      }
+      const { found: _found, ...rest } = native;
+      await this.known.replace(`${this.namespace}.${deviceId}`, { ...stored, native: rest });
+    });
+  }
+
+  /**
+   * The device manager changed the device list — a device added, moved to another address or deleted. Since 3.5.0 the
+   * list lives in the device objects, and writing one restarts nothing: the running set follows here. Run behind the
+   * merge in flight, like every search. Never rejects: the device manager calls it behind its answer.
+   *
+   * @param admitted the ids entered by hand again — an earlier delete of them in this session is over
+   * @returns when the running set follows the list
+   */
+  public deviceListChanged(admitted: readonly string[] = []): Promise<void> {
+    return this.serializedMerge(async () => {
+      try {
+        for (const id of admitted) {
+          this.removed.delete(id);
+        }
+        await this.followDeviceList();
+      } catch (e) {
+        this.log.error(`following the device list failed (${errText(e)}) — it is followed at the next start`);
+      }
+    });
+  }
+
+  /**
+   * The body of {@link deviceListChanged}: a device entered by hand starts, or moves to its new address; whether the
+   * network search runs is decided anew ({@link searchesTheNetwork}). Turned on, the listener starts, the remembered
+   * devices that sat idle start and a search runs; turned off, the found devices stop and are stamped offline — their
+   * objects stay, as at a start with the search off.
+   */
+  private async followDeviceList(): Promise<void> {
+    const receiver = this.pushReceiver;
+    if (this.unloading) {
+      return;
+    }
+    if (!receiver) {
+      this.listChangedEarly = true; // the start is still on its way — it follows the list at its end
+      return;
+    }
+    const entered = await this.readEnteredDevices();
+    if (entered === undefined) {
+      return;
+    }
+    const searched = this.discovering;
+    this.discovering = this.searchesTheNetwork(entered);
+    for (const device of entered) {
+      // A delete in flight: its device object, and with it the entry, is about to go (`removeDevice`).
+      if (this.removed.has(device.id)) {
+        continue;
+      }
+      const running = this.deviceRecords.get(device.id);
+      try {
+        if (!running) {
+          await this.startDevice(device, receiver);
+        } else if (running.ip !== device.ip) {
+          this.log.info(`${device.id}: address changed from ${running.ip} to ${device.ip} — reconnecting it there`);
+          await this.idleDevice(device.id);
+          if (!this.unloading) {
+            await this.startDevice(device, receiver);
+          }
+        } else {
+          running.source = device.source; // a found device entered at its own address
+        }
+      } catch (e) {
+        this.log.error(`${device.id}: could not be set up (${errText(e)}) — the other devices continue`);
+      }
+    }
+    if (searched && !this.discovering) {
+      this.ssdpListener?.close();
+      this.ssdpListener = undefined;
+      this.clearTimeout(this.rediscoverTimer);
+      this.rediscoverTimer = undefined;
+      const enteredIds = new Set(entered.map(device => device.id));
+      const idle = [...this.deviceRecords.values()].filter(record => !enteredIds.has(record.id));
+      for (const record of idle) {
+        await this.idleDevice(record.id);
+      }
+      await this.markIdleDevicesOffline(idle);
+      this.writeState("info.connection", [...this.deviceConnected.values()].some(Boolean));
+    } else if (!searched && this.discovering) {
+      await this.startSsdpListener();
+      const remembered = rememberedDevices(await this.stores.read());
+      for (const device of unionDevices(entered, remembered)) {
+        if (!this.deviceRecords.has(device.id) && !this.removed.has(device.id) && !this.unloading) {
+          await this.startDevice(device, receiver);
+        }
+      }
+      if (!this.unloading) {
+        void this.discoverAdditionalDevices(receiver);
+      }
+    }
+    this.writeDeviceOverview();
+    this.scheduleIdleSearch();
+  }
+
+  /**
+   * Stop one device and take it out of the running set — its objects stay (a move, or the search turned off). Waits for
+   * the attempt in flight, as the delete does: a second supervisor started next to a still-connecting one would have both
+   * writing `info.*` for the same id.
+   *
+   * @param deviceId the id-safe device id
+   */
+  private async idleDevice(deviceId: string): Promise<void> {
+    const supervisor = this.supervisorById.get(deviceId);
+    this.stopDevice(deviceId);
+    await this.awaitSettled(supervisor);
+    const record = this.deviceRecords.get(deviceId);
+    if (record) {
+      this.knownDeviceIps.delete(record.ip);
+    }
+    this.deviceRecords.delete(deviceId);
+    this.deviceConnected.delete(deviceId);
   }
 
   /**
@@ -2645,36 +2938,26 @@ class Yamaha extends utils.Adapter {
 
   /**
    * The ONE write of this start's settings changes ({@link NATIVE_KEY_MIGRATIONS} plus what this start
-   * found): the device table when rows were carried over or moved, the zones toggle folded into the
-   * multiroom group, and every key an earlier release declared. js-controller restarts the instance
+   * found): the device list once it stands in the device objects ({@link DEVICE_LIST_DROPS}), the zones toggle folded
+   * into the multiroom group, and every key an earlier release declared. js-controller restarts the instance
    * on it — so the start ends here when it wrote, and the next start finds everything in place.
    *
-   * The 2.8.0 percent switch is handed to every device object that exists and has no answer of its
-   * own BEFORE the key goes; while a known device has no object yet, the key stays and is dropped
+   * The 2.8.0 percent switch is handed to every known device that has no answer of its own BEFORE the key goes; while
+   * the device list does not stand in the device objects whole, or they cannot be read, the key stays and is dropped
    * the next time.
    *
-   * @param rows the device table to store, undefined when it did not change
+   * @param listMoved whether the device list stands in the device objects whole ({@link takeOverDeviceLists})
    * @param zonesOn whether the removed zones toggle was on
    * @returns true when the instance object was written — the caller ends the start
    */
-  private async migrateInstanceSettings(rows: unknown, zonesOn: boolean): Promise<boolean> {
+  private async migrateInstanceSettings(listMoved: boolean, zonesOn: boolean): Promise<boolean> {
     const instance = await this.getForeignObjectAsync(`system.adapter.${this.namespace}`);
     const native = (instance?.native ?? {}) as Record<string, unknown>;
-    let migrations: NativeKeyMigration[] = [...NATIVE_KEY_MIGRATIONS];
-    if (Array.isArray(rows)) {
-      // The row a 0.5.4 key carried over takes the key's place — a rename, so it is written even
-      // where the instance never had a `devices` key; otherwise the table itself is coerced.
-      const sources = ["ip", "IP"].filter(key => native[key] !== undefined && native[key] !== null);
-      migrations.push(
-        ...(sources.length > 0
-          ? sources.map(from => ({ from, to: "devices", coerce: (): unknown => rows }))
-          : [{ key: "devices", coerce: (): unknown => rows }]),
-      );
-    }
+    let migrations: NativeKeyMigration[] = [...NATIVE_KEY_MIGRATIONS, ...(listMoved ? DEVICE_LIST_DROPS : [])];
     if (zonesOn) {
       migrations.push({ key: "group_multiroom", coerce: () => true });
     }
-    if (native.volumeAsPercent === true && !(await this.handOverVolumePercent())) {
+    if (native.volumeAsPercent === true && !(listMoved && (await this.handOverVolumePercent()))) {
       migrations = migrations.filter(m => !("drop" in m && m.drop === "volumeAsPercent"));
     }
     return migrateNativeKeys(this, migrations, errText);
@@ -2682,27 +2965,31 @@ class Yamaha extends utils.Adapter {
 
   /**
    * Write the 2.8.0 instance-wide percent switch down at every known device that has no answer of
-   * its own — the table rows and the discovery store, running or idle.
+   * its own — entered or found, running or idle. Every known device has its object: the list lives there.
    *
    * @returns true when every known device carries its own answer now (the instance key may go)
    */
   private async handOverVolumePercent(): Promise<boolean> {
-    const known = [
-      ...parseDevices(this.config.devices).map(device => device.id),
-      ...rememberedDevices(await this.stores.read()).map(device => device.id),
-    ];
-    let all = true;
-    for (const id of new Set(known)) {
-      const obj = await this.getObjectAsync(id);
-      if (!obj) {
-        all = false; // no object to write to yet — it inherits at its header, the key goes next time
-        continue;
-      }
-      if (typeof (obj.native as { volumeAsPercent?: unknown } | undefined)?.volumeAsPercent !== "boolean") {
+    let objects: ioBroker.Object[];
+    try {
+      objects = await this.getDevicesAsync();
+    } catch {
+      return false; // an empty list is no proof that every device took the switch down
+    }
+    const lists = deviceListsOf(objects, this.namespace);
+    // A device the user deleted takes nothing down — its tree goes with the start cleanup (review 2026-10-05, A31).
+    const found = rememberedDevices({ ...(await this.stores.read()), discovered: lists.found });
+    const known = new Set([...lists.entered, ...found].map(device => device.id));
+    for (const obj of objects) {
+      const id = obj._id.slice(this.namespace.length + 1);
+      if (
+        known.has(id) &&
+        typeof (obj.native as { volumeAsPercent?: unknown } | undefined)?.volumeAsPercent !== "boolean"
+      ) {
         await this.writeDeviceObject(id, { native: { volumeAsPercent: true } });
       }
     }
-    return all;
+    return true;
   }
 
   /**
@@ -2745,24 +3032,24 @@ class Yamaha extends utils.Adapter {
    *
    * The order keeps every step repeatable and loses nothing when the process ends between two of
    * them (audit 2026-09-29, A23): the journal (`native.movingTo` at the OLD device object) first, then
-   * the copy, then every object BELOW the old device goes with its room and function assignments
-   * carried in one pass (`moveAllWithEnums` — a recursive delete would take the device object and its
-   * journal first), then the discovery store. The table rows are the caller's: they go into the one
-   * settings write of this start, which restarts the instance — so the old device object, and with it
-   * the journal, stays until the next start finds the move complete and deletes it. A device no table
-   * row names loses its old device object right here.
+   * the copy — the device object carries the device's place in the list (`native.entered`/`native.found`) along —,
+   * then every object BELOW the old device goes with its room and function assignments carried in one pass
+   * (`moveAllWithEnums` — a recursive delete would take the device object and its journal first), and last the old
+   * device object with its journal. Until then the device list reads the device under one id only (`deviceListsOf`).
    *
-   * @returns the object listing it read when nothing moved (the datapoint snapshot reuses it), and the
-   *   device table with the moved rows when a row changed
+   * @returns the object listing it read when nothing moved (the datapoint snapshot reuses it)
    */
-  private async migrateDeviceIds(): Promise<{ listing?: AdapterObjects; rows?: unknown[] }> {
+  private async migrateDeviceIds(): Promise<{ listing?: AdapterObjects }> {
     try {
       const listing = await this.getAdapterObjectsAsync();
+      const lists = deviceListsOf(Object.values(listing), this.namespace);
       // A device the user deleted is not moved — its tree goes with the start cleanup (review 2026-10-05, A31).
-      const discovered = rememberedDevices(await this.stores.read());
+      const discovered = rememberedDevices({ ...(await this.stores.read()), discovered: lists.found });
       const profiles = this.readProfiles();
-      const rows = Array.isArray(this.config.devices) ? this.config.devices : [];
-      const known = new Set([...parseDevices(rows).map(device => device.id), ...discovered.map(device => device.id)]);
+      const known = new Set([
+        ...parseDevices(lists.entered).map(device => device.id),
+        ...discovered.map(device => device.id),
+      ]);
       const devices = new Map<string, ioBroker.Object>();
       const prefix = `${this.namespace}.`;
       for (const [fullId, obj] of Object.entries(listing)) {
@@ -2859,29 +3146,10 @@ class Yamaha extends utils.Adapter {
           this.log.warn(`${move.from}: could not move to ${move.to} (${errText(e)}) — tried again on the next start`);
         }
       }
-      if (done.length === 0) {
-        return {};
-      }
-      const renamed = new Map(done.map(move => [move.from, move.to]));
-      await this.stores.update(now => ({
-        discovered: now.discovered.map(record =>
-          renamed.has(record.id) ? { ...record, id: renamed.get(record.id)! } : record,
-        ),
-      }));
-      const next = renamedTableRows(rows, renamed);
-      // The old device object of a device no STORED row names goes now; one a stored row still names
-      // keeps its journal until the settings write of this start has stored the new row and the
-      // restart finds the move whole.
-      const named = new Set(parseDevices(rows).map(device => device.id));
       for (const { from } of done) {
-        if (!named.has(from)) {
-          await this.deleteObject(from);
-        }
+        await this.deleteObject(from);
       }
-      if (next) {
-        this.config.devices = next as ioBroker.AdapterConfig["devices"]; // the rows as stored, ids moved
-      }
-      return { rows: next };
+      return {};
     } catch (e) {
       this.log.error(`moving the device ids failed (${errText(e)}) — the devices run under their current ids`);
     }
@@ -3215,6 +3483,8 @@ class Yamaha extends utils.Adapter {
       // A report still running ends here instead of working through the stop until the host kills the process after
       // stopTimeout (round 165, govee 2026-10-31).
       this.diagnostics.stop();
+      // A call still waiting for its place fails now instead of on a timer the stop clears.
+      this.releaseHostHold?.();
       this.clearTimeout(this.balanceTimer);
       this.clearTimeout(this.rediscoverTimer);
       // A search in flight is ended here: js-controller clears the adapter's timers on stop, so
@@ -3273,11 +3543,11 @@ class Yamaha extends utils.Adapter {
 
   /**
    * Auto-discovery at start: with nothing to run yet, scan the network now and return the finds;
-   * with remembered devices or table rows, return the remembered ones and leave the search to
+   * with found or entered devices, return the found ones and leave the search to
    * the background (see discoverAdditionalDevices). XML/pre-2010 receivers do not answer SSDP
    * and never appear here.
    *
-   * @param configuredCount how many rows the device table holds
+   * @param configuredCount how many devices are entered by hand
    * @param known the remembered devices the user did not delete (`loadRemembered` — the exclusion list rules over them
    *   too, not only over fresh finds: a delete whose store write failed would otherwise run again)
    * @returns the device records to run this session, and whether this start already searched the network (then no
@@ -3288,11 +3558,11 @@ class Yamaha extends utils.Adapter {
     known: readonly DeviceRecord[],
   ): Promise<{ devices: DeviceRecord[]; searched: boolean }> {
     if (known.length > 0 || configuredCount > 0) {
-      // Remembered devices — and the table's rows — start NOW: the network search used to gate
+      // Found devices — and the entered ones — start NOW: the network search used to gate
       // every restart by its collect window although the devices were already known. It still
       // runs, in the background, to pick up newcomers and moved devices. Behind the running
-      // rows on purpose: a find is read against the RUNNING set (a table row's identity, its
-      // offline state), and a search that ran before the rows would take a moved row for a
+      // devices on purpose: a find is read against the RUNNING set (an entered device's identity, its
+      // offline state), and a search that ran before them would take a moved device for a
       // stranger and start it a second time.
       // Routine, so debug (see the configured-devices line in onReady): only a device that
       // answers earns an info line, its own "ready".
@@ -3397,15 +3667,15 @@ class Yamaha extends utils.Adapter {
    * user's decisions in force, persist the result, and hand back what the running set has to
    * be reconciled with. The one path for every find, however it arrived.
    *
-   * Against the RUNNING set the finds are read three ways: a find at a table row's own address
-   * teaches that row its identity; a find whose identity is a MIGRATED row's, at another
-   * address, is that row moved (it follows the device — nobody typed its address); a find whose
-   * identity is a MANUAL row's, elsewhere, is said once and left alone (the typed address is
-   * what the user wants). A stranger of a model an offline, identity-less migrated row remembers
-   * is that row too, when it is the only such row (`orphanOfModel`).
+   * Against the RUNNING set the finds are read three ways: a find at an entered device's own address
+   * teaches that device its identity; a find whose identity is a MIGRATED device's, at another
+   * address, is that device moved (it follows the receiver — nobody typed its address); a find whose
+   * identity is a MANUAL device's, elsewhere, is said once and left alone (the typed address is
+   * what the user wants). A stranger of a model an offline, identity-less migrated device remembers
+   * is that device too, when it is the only such one (`orphanOfModel`).
    *
    * @param found what the network answered
-   * @returns the records to reconcile: new/remembered discovered devices, plus moved table rows
+   * @returns the records to reconcile: new/remembered discovered devices, plus moved migrated devices
    */
   private async absorbFinds(found: readonly DiscoveredDevice[]): Promise<DeviceRecord[]> {
     const running = [...this.deviceRecords.values()];
@@ -3421,12 +3691,12 @@ class Yamaha extends utils.Adapter {
     // Devices the user deleted from the card list stay out — otherwise the next search simply
     // undoes the delete: by id (the plain list), by identity or by the address they were deleted
     // at (`excluded.json`), and — for a delete that happened while THIS search was running — by
-    // the session's `removed` set. So do the ones that live in the device table: a receiver the
+    // the session's `removed` set. So do the ones entered by hand: a receiver the
     // user gave a fixed address and entered by hand would otherwise come back as a SECOND card,
     // and the store would carry the found address back over the typed one (`mergeDiscovered`
     // updates a known id's address). Both the id and the address are matched — the search reads
     // the name off the device, the user typed their own, so the same receiver can carry two ids.
-    const manual = parseDevices(this.config.devices);
+    const manual = this.enteredDevices();
     const manualIds = new Set(manual.map(device => device.id));
     const manualIps = new Set(manual.flatMap(device => [device.ip, this.resolvedHosts.get(device.id) ?? device.ip]));
     // A device deleted under 2.x is on the plain list by the id 2.x derived from its advertised
@@ -3453,7 +3723,7 @@ class Yamaha extends utils.Adapter {
             `collision|${dropped}|${takenId}`,
             `discovered device "${dropped}" skipped — its address belongs to device "${takenId}"`,
           ),
-        // A new find never takes an id a table row or a running device holds.
+        // A new find never takes an id an entered or a running device holds.
         new Set([...manualIds, ...this.deviceRecords.keys()]),
       );
       // While an exclusion list cannot be read, a find the store does not remember yet may be a device the user deleted
@@ -3489,7 +3759,7 @@ class Yamaha extends utils.Adapter {
           if (this.warnedElsewhere.get(twin.id) !== device.ip) {
             this.warnedElsewhere.set(twin.id, device.ip);
             this.log.warn(
-              `${twin.id}: the device answers at ${device.ip} now, the device table says ${twin.ip} — it stays at the typed address; edit the card to move it`,
+              `${twin.id}: the device answers at ${device.ip} now, it was entered at ${twin.ip} — it stays at the typed address; edit the card to move it`,
             );
           }
           return false;
@@ -3508,9 +3778,9 @@ class Yamaha extends utils.Adapter {
       });
       return { discovered: kept };
     });
-    // Two finds that both claim ONE migrated row (a mixed identity, or two devices of the orphan's
-    // model): moving it to either would rewrite the table — and restart the instance — on every
-    // start, alternating. Nothing moves until the finds say which one it is (audit 2026-09-24, A17).
+    // Two finds that both claim ONE migrated device (a mixed identity, or two devices of the orphan's
+    // model): moving it to either would rewrite its address on every search, alternating. Nothing
+    // moves until the finds say which one it is (audit 2026-09-24, A17).
     const claims = new Map<string, number>();
     for (const record of moved) {
       claims.set(record.id, (claims.get(record.id) ?? 0) + 1);
@@ -3520,7 +3790,7 @@ class Yamaha extends utils.Adapter {
       this.log.debug(`${id}: ${claims.get(id)} devices answer for it — not moved`);
     }
     const unambiguous = moved.filter(record => !ambiguous.includes(record.id));
-    // Stamped HERE, for both callers: onReady unions the result with the device table and stamps
+    // Stamped HERE, for both callers: onReady unions the result with the entered devices and stamps
     // again (harmless), the background search hands its result straight to startDevice — and a
     // record without the stamp is one the rediscovery never searches for after it moved.
     return [...kept.map(device => ({ ...device, source: "discovered" as const })), ...unambiguous];

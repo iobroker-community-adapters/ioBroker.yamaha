@@ -70,37 +70,6 @@ export function rowDeviceId(row: { id?: unknown; name?: unknown; ip: string }): 
 }
 
 /**
- * The device table with the rows of moved devices pointing at their new ids — undefined when no row
- * changed. A typed row gets the new id as its name too, so a return to 2.x finds the tree it expects;
- * a row the 0.5.4 migration wrote keeps its address as the name, which is what makes it follow the
- * device (`parseDevices`).
- *
- * @param rows the rows as read
- * @param renamed old device id → new device id
- * @returns the rows to store, or undefined when none changed
- */
-export function renamedTableRows(
-  rows: readonly unknown[],
-  renamed: ReadonlyMap<string, string>,
-): unknown[] | undefined {
-  let changed = false;
-  const next = rows.map(row => {
-    const entry = row as { id?: unknown; name?: unknown; ip?: unknown };
-    if (typeof entry.ip !== "string" || entry.ip === "") {
-      return row;
-    }
-    const to = renamed.get(rowDeviceId({ ...entry, ip: entry.ip }));
-    if (to === undefined) {
-      return row;
-    }
-    changed = true;
-    const migrated = typeof entry.name === "string" && isDottedQuad(entry.name);
-    return { ...entry, id: to, ...(migrated ? {} : { name: to }) };
-  });
-  return changed ? next : undefined;
-}
-
-/**
  * An IPv4 address in dotted form — the shape only the 0.5.4 migration writes into a row's
  * NAME (`legacyDeviceRow`). A name that is an address marks a migrated row.
  *
@@ -124,22 +93,24 @@ export function stripNamespace(fullId: string, namespace: string): string {
 }
 
 /**
- * Turn the admin device table (untrusted native config) into device records.
- * Invalid rows are dropped, as are rows whose id collides with the adapter's own
- * reserved `info` branch or with an id already taken — two names that sanitise to
- * the same id (e.g. "Living Room" and "Living.Room") would otherwise share one
- * object tree. A dropped collision is reported via `onCollision` so the device does
- * not just silently "not exist" for the user.
+ * The valid rows of a device list (untrusted: the device objects' `native.entered`, or the instance's `native.devices`
+ * of a version before 3.5.0), each with the object id it names. Invalid rows are dropped, as are rows whose id collides
+ * with the adapter's own reserved `info` branch or with an id already taken — two names that sanitise to the same id
+ * (e.g. "Living Room" and "Living.Room") would otherwise share one object tree. A dropped collision is reported via
+ * `onCollision` so the device does not just silently "not exist" for the user.
  *
- * @param raw the raw `native.devices` value
+ * @param raw the rows
  * @param onCollision called with the dropped row's name/ip and the clashing id
- * @returns validated, de-duplicated device records
+ * @returns the validated, de-duplicated rows, each with its id
  */
-export function parseDevices(raw: unknown, onCollision?: (dropped: string, takenId: string) => void): DeviceRecord[] {
+export function deviceRows(
+  raw: unknown,
+  onCollision?: (dropped: string, takenId: string) => void,
+): Array<DeviceRow & { id: string }> {
   if (!Array.isArray(raw)) {
     return [];
   }
-  const records: DeviceRecord[] = [];
+  const rows: Array<DeviceRow & { id: string }> = [];
   const taken = new Set<string>(RESERVED_DEVICE_IDS); // the adapter's own info channel
   for (const entry of raw) {
     if (!isConfiguredDevice(entry)) {
@@ -151,11 +122,26 @@ export function parseDevices(raw: unknown, onCollision?: (dropped: string, taken
       continue;
     }
     taken.add(id);
-    // A name that is an address was written by the migration, not typed: that row follows the
-    // device to a new address like a discovered one, a typed row stays where it was typed.
-    records.push({ id, ip: entry.ip, source: isDottedQuad(entry.name ?? "") ? "migrated" : "manual" });
+    rows.push({ ...(entry.name === undefined ? {} : { name: entry.name }), ip: entry.ip, id });
   }
-  return records;
+  return rows;
+}
+
+/**
+ * Turn the entered devices into device records (see {@link deviceRows}).
+ *
+ * @param raw the rows
+ * @param onCollision called with the dropped row's name/ip and the clashing id
+ * @returns validated, de-duplicated device records
+ */
+export function parseDevices(raw: unknown, onCollision?: (dropped: string, takenId: string) => void): DeviceRecord[] {
+  // A name that is an address was written by the migration, not typed: that row follows the
+  // device to a new address like a discovered one, a typed row stays where it was typed.
+  return deviceRows(raw, onCollision).map(row => ({
+    id: row.id,
+    ip: row.ip,
+    source: isDottedQuad(row.name ?? "") ? "migrated" : "manual",
+  }));
 }
 
 /**

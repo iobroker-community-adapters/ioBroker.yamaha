@@ -7,6 +7,7 @@ import { CommandGateClosedError, type CommandGate } from "../lifecycle/command-g
 import { DropLatch } from "../lifecycle/drop-latch";
 import { encodeDeviceText } from "../util";
 import { errText } from "../err-text";
+import { HostHold, windowsOf } from "../host-hold";
 
 /** The YNCA control port (TCP). */
 export const YNCA_PORT = 50000;
@@ -31,9 +32,6 @@ const CONNECT_TIMEOUT_MS = 5000;
  * refusal safely (audit 2026-09-24, B3). A marker answer later than this means: no verdict.
  */
 const MAX_ANSWER_MS = 2000;
-
-/** The specification's minimum spacing between two lines, kept inside a bracketed exchange. */
-const LINE_SPACING_MS = 100;
 
 /** A write value that sets a number outright — the only kind a newer write of the same function may replace. */
 const ABSOLUTE_NUMBER = /^-?\d+(\.\d+)?$/;
@@ -160,6 +158,45 @@ export function defaultFactory(host: string, port: number): YncaSocket {
     onError: handler => {
       socket.on("error", handler);
     },
+  };
+}
+
+/** The counterpart of `api-limits.json` whose windows every YNCA connection to a receiver passes. */
+export const YNCA_CONNECTION_COUNTERPART = "Yamaha receiver, YNCA connection";
+
+/**
+ * The receivers' YNCA connections in the windows `api-limits.json` declares for them (round 171, krobi 2026-11-07 15:44:
+ * every limit of every kind kept) — process-wide, like the HTTP hold: the windows belong to the receiver.
+ */
+export const YNCA_CONNECTIONS = new HostHold(Date.now, windowsOf(YNCA_CONNECTION_COUNTERPART));
+
+/**
+ * A factory that opens a connection only while the receiver's connection windows have room, and otherwise refuses it at
+ * once: no socket, and the connect rejects like one that failed — the device attempt goes on with the other protocols,
+ * and the reconnect backoff tries again. A connection holds its place from its attempt until a window's length after it
+ * connected, failed or closed.
+ *
+ * @param factory the factory that opens the socket
+ * @param hold the windows the connections pass
+ * @returns the holding factory
+ */
+export function heldFactory(factory: SocketFactory, hold: HostHold = YNCA_CONNECTIONS): SocketFactory {
+  return (host, port) => {
+    const release = hold.tryTake(host);
+    if (!release) {
+      throw new Error(`YNCA connection to ${host} not opened — its declared connections per window are used up`);
+    }
+    let socket: YncaSocket;
+    try {
+      socket = factory(host, port);
+    } catch (e) {
+      release();
+      throw e;
+    }
+    socket.onConnect(release);
+    socket.onError(release);
+    socket.onClose(release);
+    return socket;
   };
 }
 
@@ -436,8 +473,9 @@ export class YncaClient {
 
   /**
    * Put one line on the wire bracketed by markers and judge the refusal that arrives inside the
-   * bracket. Runs INSIDE a gate operation, so nothing else is written meanwhile; the spacing between
-   * the lines is kept by hand.
+   * bracket. Runs INSIDE a gate operation, so nothing else is written meanwhile; between the lines
+   * it waits for the gate's spacing — the YNCA limit `api-limits.json` declares (round 171: a fixed
+   * 100 ms here put three lines into a window the press had lowered to two).
    *
    * @param bytes the encoded line
    * @param alwaysLead whether to open with a marker even without recent background traffic
@@ -449,14 +487,14 @@ export class YncaClient {
       // Answers to lines sent before this one may still be on their way (1.5 s measured):
       // the leading marker's answer comes after all of them.
       certain = await this.marker();
-      await this.gate.delay(LINE_SPACING_MS);
+      await this.gate.spaced();
     }
     const window: { refusal?: "restricted" | "undefined" } = {};
     this.refusalWindow = window;
     try {
       this.socket?.write(bytes);
       this.gate.written();
-      await this.gate.delay(LINE_SPACING_MS);
+      await this.gate.spaced();
       certain = (await this.marker()) && certain;
     } finally {
       if (this.refusalWindow === window) {

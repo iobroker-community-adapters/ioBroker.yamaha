@@ -6,7 +6,7 @@ import { searchInterfaces } from "./network-interfaces";
 import { localAddressOption } from "./source-address";
 import { ssdpHeader } from "./ssdp-header";
 import { readDeviceResponse } from "./util";
-import { HOST_HOLD } from "./host-hold";
+import { HOST_HOLD, HostHold, windowsOf } from "./host-hold";
 
 /**
  * The host of a URL as the clients name it — an IPv6 address without its brackets.
@@ -28,6 +28,16 @@ const FETCH_TIMEOUT_MS = 4000;
 const SSDP_SEARCH_BURST = 3;
 /** Spacing between the repeated M-SEARCH sends, inside the collect window. */
 const SSDP_SEARCH_INTERVAL_MS = 1000;
+/** Where every M-SEARCH goes. */
+const SSDP_ADDRESS = "239.255.255.250";
+/** The counterpart of `api-limits.json` whose window every M-SEARCH passes. */
+export const SSDP_COUNTERPART = "SSDP network search";
+/**
+ * The M-SEARCH sends in the window `api-limits.json` declares (round 171, krobi 2026-11-07 15:44: every limit of every
+ * kind kept) — three per interface fit it only up to four interfaces, and the search leaves every one. Process-wide:
+ * every instance searches the same network.
+ */
+export const SSDP_SENDS = new HostHold(Date.now, windowsOf(SSDP_COUNTERPART));
 
 /** One answer to an M-SEARCH: where the description is, and who answered. */
 export interface SearchResponder {
@@ -138,11 +148,19 @@ export class NetworkSearch {
           if (settled) {
             return;
           }
-          const msearch = `M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 3\r\nST: ${target}\r\n\r\n`;
+          // A repeat the declared window has no room for stays unsent — the next one, or the next search, asks again.
+          const release = SSDP_SENDS.tryTake(SSDP_ADDRESS);
+          if (!release) {
+            return;
+          }
+          const msearch = `M-SEARCH * HTTP/1.1\r\nHOST: ${SSDP_ADDRESS}:1900\r\nMAN: "ssdp:discover"\r\nMX: 3\r\nST: ${target}\r\n\r\n`;
           try {
-            socket.send(msearch, 1900, "239.255.255.250");
+            socket.send(msearch, 1900, SSDP_ADDRESS);
           } catch {
             // socket already closed by an error above
+          } finally {
+            // a datagram is answered by nobody — its place counts from the moment it left
+            release();
           }
         };
         socket.bind(0, bindAddr, () => {

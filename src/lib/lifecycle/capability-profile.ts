@@ -12,7 +12,7 @@ import { MEMORY_KEY } from "./memory-keys";
 
 /**
  * The profile's name — the device object's native key it lived under up to 3.3.x (a JSON STRING, see
- * {@link serializeCapabilityProfile}), and its key in the diagnostics report. Since 3.4.0 it lives in the profile file
+ * {@link serializeCapabilityProfile}), and its key in the diagnostics report. Since 3.5.0 it lives in the profile file
  * of the instance data directory (`profiles.json`, one entry per device).
  */
 export const PROFILE_KEY = "capabilityProfile";
@@ -65,7 +65,7 @@ export interface LoadedProfile {
 
 /**
  * One capability profile per device, replacing the three stores of 2.5.2/2.6.0 — the plan's
- * Task 14. A JSON STRING, written whole: the device's entry of the profile file since 3.4.0, under
+ * Task 14. A JSON STRING, written whole: the device's entry of the profile file since 3.5.0, under
  * `native.capabilityProfile` before (where `extendObject` merged nested objects key by key — a
  * dropped memory entry would rise from the dead — while a string replaced). The device object's
  * copy is read only while the file holds none for the device. Nothing here decides validity: `ProbeMemory` discards a memory of another

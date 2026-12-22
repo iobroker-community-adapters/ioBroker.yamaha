@@ -161,6 +161,34 @@ describe("rewriteMovedObject", () => {
     expect(object.native).toEqual({});
   });
 
+  // 3.5.0: the device object carries its place in the list along — a typed entry is named by its id, the 0.5.4
+  // receiver by its address (the mark that it follows its receiver).
+  test("an entry named by the old id is named by the new one; the 0.5.4 receiver keeps its address", () => {
+    const typed = rewriteMovedObject(
+      `${NS}.B_ro`,
+      { type: "device", common: { name: "Büro" }, native: { entered: { name: "B_ro", ip: "10.0.0.8" } } } as never,
+      "B_ro",
+      "rx-v685-2b3c",
+      NS,
+    );
+    expect((typed.object.native as Record<string, unknown>).entered).toEqual({ name: "rx-v685-2b3c", ip: "10.0.0.8" });
+    const migrated = rewriteMovedObject(
+      `${NS}.10_0_0_9`,
+      {
+        type: "device",
+        common: { name: "RX-V473" },
+        native: { entered: { name: "10.0.0.9", ip: "10.0.0.12" }, found: { ip: "10.0.0.12" } },
+      } as never,
+      "10_0_0_9",
+      "rx-v473",
+      NS,
+    );
+    expect(migrated.object.native).toEqual({
+      entered: { name: "10.0.0.9", ip: "10.0.0.12" },
+      found: { ip: "10.0.0.12" },
+    });
+  });
+
   test("an enabled recording keeps its series under the old id, a disabled one is left alone", () => {
     const tree = upgradedTree();
     const { object, history } = rewriteMovedObject(

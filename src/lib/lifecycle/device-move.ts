@@ -122,6 +122,12 @@ export function rewriteMovedObject(
       delete copy.native.label;
       delete copy.native.labelRank;
     }
+    // A device entered by hand carries its id as its name (`takeOverDeviceLists`, the card's add); the 0.5.4
+    // receiver's address stays — it marks the device that follows its receiver (`parseDevices`).
+    const entered = copy.native.entered as { name?: unknown } | null | undefined;
+    if (entered && typeof entered === "object" && entered.name === from) {
+      entered.name = to;
+    }
   }
   const custom = copy.common.custom as Record<string, unknown> | undefined;
   if (obj.type === "state" && custom && typeof custom === "object") {

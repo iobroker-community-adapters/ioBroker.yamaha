@@ -217,3 +217,55 @@ describe("CommandGate spacing from the last line on the wire (audit 2026-09-29, 
     expect(starts).toEqual([0, 300]);
   });
 });
+
+describe("CommandGate spacing between the lines of one operation (round 171)", () => {
+  test("the next line waits for the full spacing from the last one, measured on the clock after every timer", async () => {
+    let clock = 0;
+    const fire: Array<() => void> = [];
+    const gate = new CommandGate({
+      minSpacingMs: 250,
+      timers: {
+        schedule: handler => fire.push(handler),
+        cancel: () => undefined,
+      },
+      now: () => clock,
+    });
+    const lines: number[] = [];
+    const operation = gate.run(async () => {
+      lines.push(clock);
+      gate.written();
+      await gate.spaced();
+      lines.push(clock);
+      gate.written();
+    });
+    await flush();
+    expect(lines).toEqual([0]);
+    clock = 249; // the timer fires a millisecond short by the clock
+    fire.shift()!();
+    await flush();
+    expect(lines).toEqual([0]);
+    clock = 250;
+    fire.shift()!();
+    await operation;
+    expect(lines).toEqual([0, 250]);
+  });
+
+  test("a line whose spacing has passed goes out without a timer", async () => {
+    const t = fakeTimers();
+    const gate = new CommandGate({ minSpacingMs: 100, timers: t.timers, now: t.now });
+    gate.written();
+    t.advance(100);
+    await gate.spaced();
+    expect(t.pending()).toBe(0);
+  });
+
+  test("resolves at once when the gate closes and leaves no timer behind", async () => {
+    const t = fakeTimers();
+    const gate = new CommandGate({ minSpacingMs: 100, timers: t.timers, now: t.now });
+    gate.written();
+    const waiting = gate.spaced();
+    gate.close();
+    await waiting;
+    expect(t.pending()).toBe(0);
+  });
+});

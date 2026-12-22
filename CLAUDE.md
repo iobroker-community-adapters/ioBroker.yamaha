@@ -121,8 +121,9 @@ löscht und leert nichts. Belege und Befund: `.claude/dev-history.md` 2026-10-02
 - **MusicCast-Lautstärke:** die Anzeige-Skala (`yxcVolumeMode` je Zone) wird beim Einlesen festgelegt; zeigt der Receiver
   die andere, rechnet der Adapter aus dem rohen Schrittwert um (ohne rohen Wert: kein Wert), statt den Datenpunkt umzubauen.
   Systemeinträge (`yxcSystemEntries`) und XML-Zonen (`xmlZones`) werden vereinigt gemerkt, `xmlConfig` darübergelegt.
-- **Start-Aufräumen nur für Nutzeraktionen:** aus der Tabelle entfernte Geräte, abgeschaltete Gruppen. Ein Gerät im
-  Fundspeicher behält seinen Baum, und ist der Fundspeicher nicht lesbar, wird gar kein Gerätebaum gelöscht.
+- **Start-Aufräumen nur für Nutzeraktionen:** aus der Liste gelöschte Geräte, abgeschaltete Gruppen. Ein gefundenes Gerät
+  behält seinen Baum; sind die Geräteobjekte nicht lesbar oder ist die Geräteliste noch nicht ganz umgezogen, wird gar kein
+  Gerätebaum gelöscht.
 
 ## Befehls-Schleuse (`lib/lifecycle/command-gate.ts`) — JEDER Gerätebefehl geht hier durch
 
@@ -131,7 +132,8 @@ befehl durch muss" — pro Geräteverbindung, weil der Takt eine Eigenschaft DER
 adapterweite Schleuse ließe den 19-s-Sweep von Receiver A den Tastendruck an Receiver B blockieren).
 Erzeugt in `attempt-device.ts` (`gateFor`), durchgereicht an Client UND Controller. Eigenschaften:
 **serialisiert** (ein Vorgang je Verbindung), **taktet** (`COMMAND_SPACING_MS`: YNCA 100 ms =
-Yamaha-Spezifikation via ynca-python `protocol.py`; YXC/XML 0 ms, aber serialisiert — Embedded-Geräte
+Yamaha-Spezifikation via ynca-python `protocol.py`, gelesen aus `api-limits.json` und zwischen JEDER Zeile gehalten,
+auch innerhalb einer Klammer — `gate.spaced()`, Runde 171; YXC/XML 0 ms, aber serialisiert — Embedded-Geräte
 vertragen keine parallelen Anfragen), **Vorrang** (`"user"` überholt `"background"`, sonst wartet ein
 Tastendruck hinter dem Sweep; Nutzerbefehle behalten untereinander ihre Reihenfolge), **Abbruch**
 (`close()` leert die Warteschlange, bricht `signal` ab, `gate.delay()` löst sofort auf → EIN
@@ -162,7 +164,8 @@ einmal, jeder Write an den Owner. Ein Owner ohne eigene Werteliste leiht nur ein
 gleicher Werttyp, bei Text gleicher Wortschatz oder das belegte Wörterbuch). **Die Zuständigkeit wird EINMAL bestimmt und
 gespeichert, nie aus den gerade verbundenen Protokollen neu berechnet** (krobi 2026-10-02, Abschnitt „Einlesen und
 Eingelesen“ unten). **Wiederkehrende Antworten werden pro Gerät gemerkt** (`lib/lifecycle/probe-memory.ts`, gehalten in
-`main.ts` neben dem Subunit-Cache, seit 2.0.0 PERSISTIERT im Geräteobjekt `native.probeCache` —
+`main.ts` neben dem Subunit-Cache, PERSISTIERT im Fähigkeitsprofil in `profiles.json` im Datenordner der Instanz
+(über den Flotten-Master `lib/data-file.ts`, nie im `native`) —
 s. „Schnellstart" unten): YXC-`getFeatures`/Modell
 und die XML-Browse-Quellen-Probe sind über die Gerätelaufzeit konstant — ein Reconnect fragt sie nicht
 erneut; **vom Nutzer umbenennbare Namen** (MusicCast-`getNameText`, XML-Eingangs-/Szenen-/Zonennamen) werden
@@ -321,7 +324,8 @@ das Live-Lesen eines verbundenen Receivers (der Mitschnitt wird davor genommen) 
   Quelle. Antworten im Format der Inventar-Fixtures — ein Nutzerbericht wird zum Fixture. Kein Einlesen, kein Owner-Wechsel.
 - **Bericht** (`report.ts`): Umgebung (Node, js-controller, **musiccast-Adapter direkt gelesen**: `status` = not installed /
   installed, no instance / installed, switched off / switched on, not running / running, je Instanz `enabled` + `alive`;
-  dazu Push-Port :41100 belegt?), Gerät, Zuständigkeit je Datenpunkt, Rohantworten, Profil (`native`), Objektbaum mit
+  dazu Push-Port :41100 belegt?), Gerät, Zuständigkeit je Datenpunkt, Rohantworten, Profil (`native` plus der Eintrag aus
+  `profiles.json` unter `capabilityProfile`), Objektbaum mit
   Werten, Logzeilen (`LogRing`, alle Stufen inkl. debug, auch bei Loglevel info).
 - **Mitschnitt** (`traffic-recorder.ts`, krobi-Plan 2026-10-06, nur im Speicher — nach Neustart leer): je Gerät ein Recorder
   in `main.ts` (`recorders`, über Neuverbindungen hinweg), gefüttert an den Draht-Nähten (`recorded-transports.ts`: YNCA-Socket-
@@ -364,17 +368,43 @@ Die datierten Audit-, Umbau-, Plan- und Stand-Abschnitte stehen wörtlich in `.c
 **Die Objekt-Id ist Modell + die letzten 4 Stellen der Seriennummer, klein** (`device-id.ts` `serialId`, `wx-030-2b3c`);
 gleiche Endung bei gleichem Modell → das zweite (nach Seriennummer sortiert) die ganze Seriennummer; ohne Seriennummer
 das Modell mit `-2`/`-3` (`modelId`); ohne Modell der getippte Name oder die IP (`nameId`). Vorbild homeconnect.
-**Einmal festgelegt, gespeichert, nie neu abgeleitet:** Tabellenzeilen tragen `id` (und den Namen = Id, damit 2.x
-nach einer Rückkehr denselben Baum findet), gefundene Geräte die Id in `discovered.json`; `rowDeviceId` fällt nur für
-Zeilen ohne `id` auf die 2.x-Formel `sanitizeId` zurück. **Umzug** (`migrateDeviceIds`, VOR allem anderen in `onReady`):
+**Einmal festgelegt, gespeichert, nie neu abgeleitet:** die Id ist die Objekt-Id des Geräteobjekts, das auch den Platz in
+der Liste trägt (Abschnitt „Geräteliste in den Geräteobjekten“); `rowDeviceId` fällt nur für Zeilen ohne `id` (die
+Übernahme einer Tabelle von vor 3.0.0) auf die 2.x-Formel `sanitizeId` zurück. **Umzug** (`migrateDeviceIds`, VOR allem anderen in `onReady`):
 Journal `native.movingTo` am alten Gerät → `copyDeviceTree` (Objekte samt `custom`, Werte, Alias-Ziele,
 `aliasId` = alte Id für aktive Aufzeichnungen, Gerätobjekt zuletzt mit `native.idScheme = 3`) → alles UNTER dem alten Gerät
 weg über den Flotten-Helfer `moveAllWithEnums` (`enum-carry.ts`, `moveBelow`), der Räume und Funktionen in einem Durchgang
 mitnimmt: erst lesen, dann löschen, dann schreiben — das Löschen schreibt die Enums aus dem Cache zurück und nähme eine
-vorher geschriebene neue Id wieder weg → Fundspeicher → Tabellenzeilen im einen Einstellungs-Schreibvorgang des Starts; das
-alte Geräteobjekt samt Journal bleibt, bis der nächste Start den Umzug fertig findet und es löscht; jeder Schritt wiederholbar. Was der Start nicht entscheiden kann, entscheidet `checkIdDecision` beim ersten
+vorher geschriebene neue Id wieder weg → zuletzt das alte Geräteobjekt samt Journal, im selben Start. Der Platz in der Liste
+(`native.entered`/`native.found`) reist in der Kopie mit (`rewriteMovedObject` setzt `entered.name` auf die neue Id, wo er
+die alte war); bis die Kopie ganz ist, liest `deviceListsOf` das Gerät nur unter der alten Id. Jeder Schritt wiederholbar.
+Was der Start nicht entscheiden kann, entscheidet `checkIdDecision` beim ersten
 Kontakt und schreibt NUR das Journal — der Umzug läuft beim nächsten Start; nie ein eigener Neustart (Wegwerf-Umgebungen
 starten nicht neu, ein gescheiterter Umzug hieße Neustart-Schleife). Belege: `.claude/dev-history.md` 2026-09-25.
+
+## Geräteliste in den Geräteobjekten (krobi 2026-11-05 22:46, Werkbank-Runde 170)
+
+Jedes Gerät steht in seinem eigenen Geräteobjekt: getippt in `native.entered = { name, ip }` (`name` = die Id; beim
+0.5.4-Receiver seine alte Adresse — sie markiert das Gerät, das seinem Receiver folgt, `parseDevices`), gefunden in
+`native.found` (`storedFound`: Adresse, Identität mit beiden Schlüsseln, Modell, Dienste). `lib/device-list.ts`
+`deviceListsOf` liest beide Listen aus `getDevicesAsync()` (nur die eigenen Geräte der obersten Ebene; ein Gerät mitten im
+Id-Umzug zählt einmal). Vorbild shelly 12.0.0 / homewizard ab 0.3.0. Ein Geräteobjekt zu schreiben startet nichts neu: die
+Karte schreibt das Objekt, `deviceListChanged` → `followDeviceList` startet neue Geräte, verbindet geänderte Adressen neu und
+schaltet die Suche um (`listChangedEarly`, solange der Empfänger noch nicht steht). `excluded.json`/`ignored.json` bleiben
+Dateien im Datenordner; `DeviceStores` hält alle drei Listen auf einer Kette (gefunden = die Geräteobjekte).
+
+**Übernahme** (`takeOverDeviceLists`, nur solange das Instanz-native `devices`/`ip`/`IP` trägt): die Zeilen gehen in
+`native.entered` (die Tabelle gewinnt; ein auf der Karte gelöschtes Gerät — Ausschluss vorhanden, kein Objekt mehr — bleibt
+gelöscht, denn eine vor dem Umzug geöffnete Einstellungsseite speichert die alte Liste zurück; eine seither auf der Karte
+geänderte Adresse fällt dabei zurück wie unter 3.3.0, dessen Karte dieselbe Tabelle schrieb — nach dem Server-Vortest
+tragen die Objekte noch das `entered` des Testbaus, und die zurückgespielte Tabelle ist die Wahrheit), `discovered.json` geht in
+`native.found` (ohne ungültige, reservierte und ausgeschlossene Ids; verweigert, solange eine Ausschlussliste nicht lesbar
+ist). Erst wenn alles gelang, verlassen die Schlüssel per `DEVICE_LIST_DROPS` die Einstellungen im einen
+Einstellungs-Schreibvorgang des Starts (`migrateInstanceSettings`, der Start endet dort); bis dahin übernimmt jeder Start
+erneut, und kein Gerätebaum wird gelöscht. Nur dann gibt `handOverVolumePercent` den Prozent-Schalter von 2.8.0 an jedes
+bekannte, nicht ausgeschlossene Gerät (false bei unlesbaren Geräteobjekten). `discovered.json` bleibt liegen und wird nie
+mehr geschrieben. Eine Rückkehr auf 3.3.0 findet eine leere Tabelle und löscht beim Start die Bäume der getippten und der
+erst unter 3.5.0 gefundenen Geräte.
 
 ## Identität, Löschen, Wiederfinden (2.12.0, 2026-09-22)
 
@@ -386,7 +416,7 @@ gesetzt), `mergeIdentity`. Drei Quellen liefern dieselbe Nummer (am RX-V6A gemes
 - UDN-MAC (die Suche, `discovery.ts` `parseYamahaDescription`), YXC `getDeviceInfo.system_id`/`device_id`
   (ProbeMemory `yxcDeviceIds`, NICHT Teil des Validierungs-Strings `yxcIdentity`), XML `System_ID` (schon in
   `xmlIdentity`); `DeviceProfileStore.identity()` leitet sie ab, `main.ts` `learnIdentity` schreibt sie an
-  `deviceRecords`, `native.identity` und — bei gefundenen Geräten — in `discovered.json`. **Die Objekt-Id wird
+  `deviceRecords`, `native.identity` und — bei gefundenen Geräten — in `native.found` (`rememberIdentity`). **Die Objekt-Id wird
   einmal festgelegt und nie neu abgeleitet** (Abschnitt „Geräte-ID“); die Identität ist der Abgleichsschlüssel
   DANEBEN. `mergeDiscovered` matcht zuerst nach Identität (Umbenennung + Umzug halten den Baum), dann nach dem Namen
   (2.x-Id oder heutige Namens-Id) — nie über eine widersprechende Identität und nie von einem Fund OHNE Identität auf
@@ -396,9 +426,9 @@ gesetzt), `mergeIdentity`. Drei Quellen liefern dieselbe Nummer (am RX-V6A gemes
 nicht (eine `warn`-Zeile je neuer Adresse, `warnedElsewhere`); `migrated` = die Zeile der 0.5.4-Migration
 (`isDottedQuad(name)` — `legacyDeviceRow` schreibt so; `addDevice` speichert eine getippte Zeile als
 `{ id, name: id, ip }`, der Name ist nie eine IP, also bleibt sie `manual`) → folgt dem Gerät und schreibt die neue Adresse in
-die Tabelle (`updateTableAddress`, Neustart); `discovered` → folgt. Unter `auto` zählt nur eine GETIPPTE Zeile
-als „Liste gefüllt" (`searchesTheNetwork`), sonst wäre eine migrierte Anlage nie zu finden. **Eine Suche
-läuft nie vor den Tabellenzeilen** (`autoDiscover` mit gefüllter Tabelle: Hintergrund) — ein Fund wird gegen
+`native.entered.ip` seines Geräteobjekts (`updateEnteredAddress`, kein Neustart); `discovered` → folgt. Unter `auto` zählt
+nur eine GETIPPTE Zeile als „Liste gefüllt" (`searchesTheNetwork`), sonst wäre eine migrierte Anlage nie zu finden. **Eine
+Suche läuft nie vor den getippten Geräten** (`autoDiscover` mit getippten Geräten: Hintergrund) — ein Fund wird gegen
 die LAUFENDE Menge gelesen, sonst würde ein umgezogenes Gerät als Fremder ein zweites Mal gestartet.
 `absorbFinds` ist der EINE Merge-Pfad (Suche und NOTIFY): Fund an der eigenen Adresse einer Zeile lehrt ihr
 die Identität; Fund mit der Identität einer migrierten Zeile woanders = Umzug; einer manuellen = Warnung;
@@ -443,10 +473,11 @@ and back“, 2026-10-06); die Bereit-Zeile nach einem Firmware-Update (Y-21) ble
 (dm-utils `confirmation` am Deskriptor, Text nennt die Datenpunkte — `showConfirmation` im Handler wartete
 ohne Timeout, und der Tabellen-Write des manuellen Zweigs startete die Instanz mitten im Handler neu: der
 Balken), dann Ausschluss ZUERST (`excluded.json` `{id, ip, identity}`; das 2.x-`string[]` `ignored.json` wird nur
-noch gelesen und beim Wiederzulassen gekürzt, A31; `isExcluded`: Id, Identität, oder Adresse NUR bei Eintrag ohne Identität), Fund-Speicher,
-`removeDevice` (Stopp + Baum, beide Zweige; EINE `info`-Zeile „device deleted — removed N datapoint(s)", gezählt wie
-die Bilanz: nur `state`-Objekte — krobi 2026-09-22 nach dem Server-Test), Antwort `{ delete }`, und der Tabellen-Write erst DANACH per
-`setTimeout(0)`. `main.ts` `removed` hält ein in dieser Sitzung gelöschtes Gerät aus einer bereits laufenden
+noch gelesen und beim Wiederzulassen gekürzt, A31; `isExcluded`: Id, Identität, oder Adresse NUR bei Eintrag ohne Identität),
+dann `removeDevice` (Stopp + Baum samt Geräteobjekt und damit sein Platz in der Liste, beide Zweige; antwortet `gone` —
+steht das Objekt noch, sagt der Dialog es; EINE `info`-Zeile „device deleted — removed N datapoint(s)", gezählt wie
+die Bilanz: nur `state`-Objekte — krobi 2026-09-22 nach dem Server-Test), Antwort `{ delete }`, und `deviceListChanged`
+erst hinter der Antwort. `main.ts` `removed` hält ein in dieser Sitzung gelöschtes Gerät aus einer bereits laufenden
 Suche heraus. Rückweg: „+ Hinzufügen" (hebt Id- und Adress-Ausschluss auf) oder die Instanz-Aktion
 „Ausgeschlossene Geräte…" (`excludedDevices`, Häkchen → beide Listen bereinigt → `rediscoverNow(lifted)`
 räumt `removed` und sucht sofort).
@@ -458,8 +489,8 @@ voll (`failedInARow` in `startDevice`) — ein Firmware-Update, das MusicCast br
 wird genau dort gesehen. Ohne Beschreibung (getippt, migriert) immer alle drei.
 
 **Der Start-Pfad konsultiert die Ausschlussliste ebenfalls** (`autoDiscover` filtert `known` durch `isExcluded`,
-Nadel Y29): `writeDiscovered` schluckt Fehler, ein als ausgeschlossen vermerktes Gerät kann also noch im Fund-Speicher
-stehen — ohne den Filter liefe es beim nächsten Start wieder, Löschen per Neustart rückgängig.
+Nadel Y29): scheitert das Löschen des Geräteobjekts, steht ein ausgeschlossenes Gerät noch mit `native.found` da — ohne den
+Filter (`rememberedDevices`) liefe es beim nächsten Start wieder, Löschen per Neustart rückgängig.
 
 **Wiki-Stil (krobi 2026-09-22, govee als Maß):** Startseite = Begrüßung, Themen, Issue-Link — keine Protokoll-Tabelle
 (die steht auf Protocols); im Fließtext keine Versions-Marker („seit 2.x", „(ab 2.12.0)") und keine Rückblicke („bis
@@ -470,7 +501,8 @@ Beleg: Chat-Analyse 2026-09-22 + vier Advisor-Runden + Server-Test, Mutationswel
 
 ## Netzwerk-Adresse (Flottenregel Runde 87, umgesetzt 2026-10-06)
 
-Die in den Einstellungen gewählte Adresse (`networkInterface`, jsonConfig `type: "ip"`) ist die einzige, auf der der Adapter
+Die in den Einstellungen gewählte Adresse (`bind`, jsonConfig `type: "ip"` — die eine Schnittstelle des Adapters, Flottenstandard
+„eine Schnittstelle“, Prüfpaket `listen-port-declaration` R9; die Admin-Portprüfung liest sie neben `port`) ist die einzige, auf der der Adapter
 lauscht, sendet und verbindet: SSDP-Suche und -Hörer, YNCA-TCP, MusicCast- und XML-HTTP, der Fund-Abruf und der
 MusicCast-Ereignisport (gebunden auf die Adresse, die Geräte schicken ihre Ereignisse an die Quelle der Anmeldung).
 Was „alle Adressen“ heißt und ob der Rechner eine Adresse trägt, steht im Flotten-Master `lib/network-address.ts`;
@@ -654,6 +686,12 @@ Die Suiten kamen mit dem Vorlage-Merge; der erste Lauf fand sechs Adapterfehler.
 - **D21:** jeder HTTP-Aufruf (MusicCast, XML, Beschreibungsabruf der Suche) läuft durch `HOST_HOLD` (`lib/host-hold.ts`,
   prozessweit je Host wie `GateRegistry`): eine 429 hält den Host für ihr `Retry-After`, ab drei Serverfehlern in Folge
   wachsend 5 s → 60 s mit einem Aufruf zur Zeit; ein gehaltener Aufruf antwortet als `HttpStatusError` wie der Host.
+  Seit Runde 171 hält `HOST_HOLD` außerdem jedes HTTP-Fenster aus `api-limits.json` je Receiver (ein Aufruf wartet auf
+  seinen Platz, belegt ab Senden bis ein Fenster nach der Antwort); die YNCA-Verbindungen laufen durch dieselben
+  Fenster ihrer Deklaration (`YNCA_CONNECTIONS`, `heldFactory` in `ynca/ynca-client.ts`), die einen Versuch über dem
+  Maximum sofort abweisen statt zu warten — ein Warten hielte den MusicCast-/XML-Aufbau desselben Geräteversuchs auf.
+  Ebenso jedes M-SEARCH (`SSDP_SENDS` in `network-search.ts`): ohne Platz im Fenster bleibt eine Wiederholung ungesendet
+  — drei je Schnittstelle passen nur bis zu vier Schnittstellen in die deklarierten 12 je 20 s.
 
 ## Objekt-Inventar aus Fixtures (`npm run test:inventory`)
 
@@ -718,7 +756,7 @@ in ein öffentliches Repo.
   Instanz, ~30 s) an `test:integration`: die CI fährt ihn (`testing-action-adapter` ruft `test:unit` UND
   `test:integration`), im Release-Vorlauf ersetzt ihn `test:inventory` (dieselbe Startsuite). `passWithNoTests` ist
   raus — ein nicht mehr greifendes `include` muss rot melden, nicht grün.
-- **Datenordner der Instanz** (`discovered.json`, `excluded.json`, `ignored.json`) ist seit 3.1.3 als
+- **Datenordner der Instanz** (`excluded.json`, `ignored.json`; `discovered.json` liest nur noch die einmalige Übernahme) ist seit 3.1.3 als
   `common.dataFolder` deklariert, damit js-controller ihn sichert; die Inventar-Suiten leeren ihn vor jedem Start
   (`clearInstanceData`), die Aufstiegs-Suite legt eine Ausschlussliste des Vorgängers zurück (`seedInstanceData`).
 - **Mutationstabellen** (lokales Nadel-Repo `mutation-testing`, nicht im Adapter-Repo; ROOT = dieser Adapter):

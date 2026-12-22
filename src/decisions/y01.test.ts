@@ -66,6 +66,14 @@ vi.mock("@iobroker/adapter-core", () => {
       }
       return Promise.resolve(out);
     });
+    // The device list lives in the device objects: js-controller's view over the namespace's devices.
+    public getDevicesAsync = vi.fn(() =>
+      Promise.resolve(
+        [...this.objects]
+          .filter(([, v]) => v.type === "device")
+          .map(([k, v]) => ({ ...copy(v), _id: `${this.namespace}.${k}` })),
+      ),
+    );
     public delObjectAsync = vi.fn((id: string, options?: { recursive?: boolean }) => {
       const key = this.key(id);
       this.deleted.push(key);
@@ -165,13 +173,11 @@ vi.mock("../lib/ssdp-listener", () => ({
 }));
 vi.mock("../lib/discovered-store", () => ({
   isExcluded: () => false,
-  readDiscovered: vi.fn(() => Promise.resolve([])),
-  readDiscoveredChecked: vi.fn(() => Promise.resolve({ records: [], readable: true })),
-  writeDiscovered: vi.fn(() => Promise.resolve()),
-  readIgnored: vi.fn(() => Promise.resolve([])),
-  writeIgnored: vi.fn(() => Promise.resolve()),
-  readExcluded: vi.fn(() => Promise.resolve([])),
-  writeExcluded: vi.fn(() => Promise.resolve()),
+  readDiscovered: vi.fn(() => []),
+  readIgnored: vi.fn(() => []),
+  writeIgnored: vi.fn(() => true),
+  readExcluded: vi.fn(() => []),
+  writeExcluded: vi.fn(() => true),
 }));
 vi.mock("../lib/discovered-store-deps", () => ({
   discoveredStoreDeps: () => ({}),
@@ -235,8 +241,12 @@ async function started(tree: Record<string, Record<string, unknown>>): Promise<{
   fakes.attempts.length = 0;
   fakes.connected.length = 0;
   const i = new Yamaha() as unknown as Internals;
-  i.config = { devices: [{ id: "living", name: "living", ip: "192.168.1.10" }], discovery: "never" };
-  i.objects.set("living", { type: "device", common: { name: "living" }, native: {} });
+  i.config = { discovery: "never" };
+  i.objects.set("living", {
+    type: "device",
+    common: { name: "living" },
+    native: { entered: { name: "living", ip: "192.168.1.10" } },
+  });
   for (const [id, object] of Object.entries(tree)) {
     i.objects.set(`living.${id}`, { ...object, native: {} });
   }

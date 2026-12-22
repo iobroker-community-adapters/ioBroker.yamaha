@@ -35,6 +35,11 @@ const {
   declaredVolumeRangesOf,
   DROP_DEVICE_SWITCH,
 } = require("./inventory-fixtures.cjs");
+// Round 171: the device id and the name rank the card gives a typed device (seedInstanceObjects)
+const { deviceIdFor } = /** @type {typeof import("../src/lib/device-id.js")} */ (require("../build/lib/device-id.js"));
+const { LABEL_RANK } = /** @type {typeof import("../src/lib/pure-helpers.js")} */ (
+  require("../build/lib/pure-helpers.js")
+);
 
 const ADAPTER_DIR = path.join(__dirname, "..");
 const ADAPTER = require(path.join(ADAPTER_DIR, "io-package.json")).common.name;
@@ -89,16 +94,18 @@ const READ_ONLY = new Set();
  * The environment of every adapter start: the resource probe first, then the adapter's fixture hooks (FIXTURE_HOOKS,
  * round 113), its pacing hooks (PACING_HOOKS, round 123) unless the installation is one the limit tests judge, then the
  * fleet hooks of this start — NETWORK_HOOK always last. countThisInstallation (right after clearInstanceData in the three
- * limit suites) marks such an installation: `<time>.counted` next to its `<time>.install`.
+ * limit suites, and in the press installations of test/fleet-suites.js) marks such an installation: `<time>.counted` next
+ * to its `<time>.install`.
  *
  * @param {...string} hooks the fleet hooks of this start (none, or NETWORK_HOOK)
  */
 // Round 123: true while a suite runs whose installation the limit tests judge (`a restart right after the start`,
-// `one counterpart hangs`, `one counterpart hangs mid-run` — countThisInstallation, their after() ends it).
+// `one counterpart hangs`, `one counterpart hangs mid-run` — countThisInstallation, their after() ends it; round 171: the
+// press installations of test/fleet-suites.js, stopCounting ends them).
 let counting = false;
 function adapterEnv(...hooks) {
   // round 123: a judged installation runs at the adapter's own pace (no PACING_HOOKS) and tells the fixture hooks so
-  // (INVENTORY_COUNTED, for the account LIMIT_ACCOUNT announces); every other suite keeps both
+  // (INVENTORY_COUNTED: a fixture hook may serve a smaller account there); every other suite keeps both
   return {
     NODE_OPTIONS: [RESOURCE_PROBE, ...FIXTURE_HOOKS, ...(counting ? [] : PACING_HOOKS), ...hooks]
       .map(file => `--require ${file}`)
@@ -111,6 +118,9 @@ function adapterEnv(...hooks) {
 function countThisInstallation() {
   counting = true;
   fs.writeFileSync(path.join(RESOURCE_DIR, `${Date.now()}.counted`), "");
+}
+function stopCounting() {
+  counting = false;
 }
 
 /**
@@ -129,14 +139,6 @@ const FIXTURE_HOOKS = [path.join(__dirname, "inventory-hook.cjs")];
  * only those. B02 holds a fixture hook that sets an environment variable `src/` reads: it belongs here.
  */
 const PACING_HOOKS = [];
-/**
- * Round 123: adapter-specific — true when the adapter's fixture hooks serve a smaller account in an installation the limit
- * tests judge (`process.env.INVENTORY_COUNTED === "1"`), because its full fixture account does not fit a declared limit
- * at its own pace; the inventory and every other suite keep the full account. The suite `one counterpart hangs` then
- * demands that a judged installation pressed every limit below a day — a smaller account that never reaches a limit
- * proves nothing.
- */
-const LIMIT_ACCOUNT = false;
 
 // Round 87 (krobi 2026-10-02 23:26): the suite "counterpart gone and back" cuts every counterpart with
 // test/network-hook.js (fleet master), the LAST hook of its starts; the switch is on while OUTAGE_FLAG exists.
@@ -315,8 +317,14 @@ const REMOVED_IN_2_8_0 = ["actualVolume", "actualVolumeMode", "inputText"];
 const VOLUME_ID = /^(?:multiroom\.(?:zone[234]|zoneB)\.)?volume$/;
 /** The instance settings every start of the manifest carries, next to what a suite configures. */
 const MANIFEST_NATIVE = require(path.join(ADAPTER_DIR, "io-package.json")).native ?? {};
-/** The config the fixtures need: the manifest's settings; the device table is added per run (fixtureNative). */
-const FIXTURE_NATIVE = { ...MANIFEST_NATIVE };
+/**
+ * The config the fixtures need: the manifest's settings with the network search on; the devices are added per run
+ * (fixtureNative). Round 172: every start of `fixtureNative()` reaches every counterpart src/lib/api-limits.json declares
+ * — the press suite of test/fleet-suites.js calibrates and presses with it, and an unreached window is red. Under the
+ * manifest's "auto" the entered devices keep the search off; the fixture hook drops every datagram outside the run, so
+ * nothing on the network answers it.
+ */
+const FIXTURE_NATIVE = { ...MANIFEST_NATIVE, discovery: "always" };
 /**
  * Round 66: every datapoint of the previous release this release moves under a new id — previous full id → current
  * full id. The recording is the user's and goes on with the moved datapoint (krobi 2026-09-02); the upgrade suite
@@ -413,6 +421,8 @@ const SEEDED_ROOM = "enum.rooms.inventory_upgrade";
 const RUN_STATE_NATIVE = ["capabilityProfile", "probeCache", "yncaAvail", "purgeVersion"];
 
 let fixtures;
+/** Round 171: the fixture devices of the next fresh start, as fixtureNative set them up — seedInstanceObjects writes them. */
+let seedRows = [];
 
 /** Stop the fake devices of this suite; the next fixtureNative brings up new ones. */
 async function stopFixtures() {
@@ -422,17 +432,20 @@ async function stopFixtures() {
 }
 
 /**
- * Round 113: adapter-specific — the instance's native for one start. Brings up the fake devices, routes the adapter to
- * them, and builds the device table from them; a suite asks for its own settings and for three table forms in `extra`:
- * `legacyRows` (the table as 2.x held it — address only, the id derived from it — instead of as 3.0.0 writes it, the id
- * stored), `typedRow` (the typed row whose id falls back to its room name, DB-04) and `rows` (further rows as they are,
- * e.g. RESERVED_ROW). Every other key of `extra` is an instance setting on top of the fixture config.
+ * Round 113: adapter-specific — the instance's native for one start. Brings up the fake devices and routes the adapter to
+ * them. Since 3.5.0 they are device objects, which seedInstanceObjects writes before a fresh start; the upgrade suites ask
+ * for the previous release's device table instead (`table`). A suite asks for its own settings and for these forms in
+ * `extra`: `table` (the devices as table rows in the settings, as 3.3.0 held them), `legacyRows` (the table as 2.x held
+ * it — address only, the id derived from it — instead of as 3.0.0 writes it, the id stored; a table too), `typedRow`
+ * (the typed device whose id comes from its room name, DB-04) and `rows` (table rows as they are, e.g. RESERVED_ROW —
+ * the list a settings page opened before the move saves back). Every other key of `extra` is an instance setting on top
+ * of the fixture config.
  *
- * @param {{ legacyRows?: boolean, typedRow?: boolean, rows?: object[], [key: string]: unknown }} [extra] what this suite sets on top
+ * @param {{ table?: boolean, legacyRows?: boolean, typedRow?: boolean, rows?: object[], [key: string]: unknown }} [extra] what this suite sets on top
  * @returns {Promise<Record<string, unknown>>} the native for resetInstanceNative
  */
 async function fixtureNative(extra = {}) {
-  const { legacyRows = false, typedRow = false, rows = [], ...settings } = extra;
+  const { table = false, legacyRows = false, typedRow = false, rows = [], ...settings } = extra;
   // Round 124: the fleet suites ask for the native again while the adapter runs (a group switch flips one setting and
   // restarts) and stop no fixtures of their own — the running fake devices stay, so a restart finds them at the same
   // addresses; a suite's after() stops them (stopFixtures) and the next start brings up new ones.
@@ -441,9 +454,15 @@ async function fixtureNative(extra = {}) {
   const devices = [
     ...(legacyRows ? fixtures.legacyDevices : fixtures.devices),
     ...(typedRow ? [fixtures.typedRow] : []),
-    ...rows,
   ];
-  return { ...FIXTURE_NATIVE, devices, ...settings };
+  if (table || legacyRows) {
+    seedRows = [];
+    return { ...FIXTURE_NATIVE, devices: [...devices, ...rows], ...settings };
+  }
+  // 3.5.0: the devices are objects (seedInstanceObjects); a row of `rows` stays a table row — the list a settings page
+  // opened before the move saves back, which the start takes over once
+  seedRows = devices;
+  return { ...FIXTURE_NATIVE, ...(rows.length > 0 ? { devices: rows } : {}), ...settings };
 }
 
 /**
@@ -929,6 +948,32 @@ async function seedInstanceData(harness, previous) {
 }
 
 /**
+ * Round 171 (reported by yamaha): adapter-specific like feedFixtures. Since 3.5.0 the device list lives in the device
+ * objects (krobi 2026-11-05 22:46, Werkbank round 170): every fixture device fixtureNative set up for this start gets its
+ * device object the way this release stores a device entered by hand — `native.entered`, the id as its name
+ * (`putEntered`); the typed row as the card's add dialog writes a device that does not answer (`addDevice`): the id
+ * from the name the user typed (DB-04), that name as its display name, and the percent answer left unticked. Called
+ * right after resetInstanceNative before every fresh start, never in the upgrade suites (their device table is the
+ * previous release's) and never on a running installation.
+ *
+ * @param {import("@iobroker/testing").IntegrationTestHarness} harness
+ */
+async function seedInstanceObjects(harness) {
+  for (const row of seedRows) {
+    const typed = row.id === undefined;
+    const id = typed ? deviceIdFor({ name: row.name, ip: row.ip }, new Set()) : row.id;
+    await harness.objects.setObjectAsync(`${NS}${id}`, {
+      type: "device",
+      common: { name: typed ? row.name : id },
+      native: {
+        ...(typed ? { volumeAsPercent: false, label: row.name, labelRank: LABEL_RANK.user } : {}),
+        entered: { name: id, ip: row.ip },
+      },
+    });
+  }
+}
+
+/**
  * Round 87: wait until every state named (ids without the namespace) holds the wanted value.
  *
  * @param {import("@iobroker/testing").IntegrationTestHarness} harness
@@ -1344,8 +1389,11 @@ async function playHangMidRun(harness, restarts) {
 
 /**
  * Round 100 (krobi 2026-10-07 10:14): the limits the adapter defines — `counterparts[]`, each with `name`, `match`
- * (`host`, `port`, `kind`: http, tcp or udp — every field given must fit) and `limits[]` (`max` calls in `seconds`, `per`
- * account or host, and the `source`: a link to the documentation, a measurement with its date, or the adapter's own cap).
+ * (`host`, `port`, `kind`: http, tcp, tcp-write or udp — every field given must fit; `tcp` a raw connection the adapter
+ * opens itself, `tcp-write` every write on it, round 104; round 171: an http client's, a fetch's or a WebSocket's request
+ * counts once, as `http`; `network: "private"`, `method`, `pathPattern`, `bodyPattern`) and
+ * `limits[]` (`max` calls in `seconds` or, round 171, `concurrent: true` for calls open at once; `per` account, host or
+ * device; and the `source`: a link to the documentation, a measurement with its date, or the adapter's own cap).
  */
 function apiLimits() {
   assert.ok(
@@ -1355,66 +1403,9 @@ function apiLimits() {
   return JSON.parse(fs.readFileSync(API_LIMITS, "utf8")).counterparts;
 }
 
-/** Round 100: whether a counted call belongs to a declared counterpart. */
-function fits(call, match) {
-  // round 107 (K18): `hostPattern`, an anchored regular expression, for a counterpart whose host differs per account
-  return Object.entries(match).every(([key, value]) =>
-    key === "hostPattern" ? new RegExp(value).test(String(call.host)) : call[key] === value,
-  );
-}
-
-/**
- * Round 123: the counted calls of the installations the limit tests judge, each with its installation number — every
- * installation of the run where the adapter has no PACING_HOOKS (nothing changed its pace), otherwise only those
- * countThisInstallation marked; the others ran with a widened budget, the log says how many were left out.
- */
-function judgedCalls() {
-  const files = fs.readdirSync(RESOURCE_DIR);
-  const installs = files.filter(f => f.endsWith(".install")).map(f => Number(f.slice(0, -".install".length)));
-  const at = t => installs.filter(i => i <= t).length;
-  const counted = new Set(
-    files.filter(f => f.endsWith(".counted")).map(f => at(Number(f.slice(0, -".counted".length)))),
-  );
-  const judged = install => PACING_HOOKS.length === 0 || counted.has(install);
-  const installOf = new Map();
-  for (const c of readCalls().filter(c => !c.kind.startsWith("hang-"))) {
-    installOf.set(c.pid, installOf.get(c.pid) ?? at(c.t));
-  }
-  const left = new Set([...installOf.values()].filter(i => !judged(i)));
-  if (left.size > 0) {
-    console.log(`      ${left.size} installation(s) ran with PACING_HOOKS — not judged against the limits`);
-  }
-  return readCalls()
-    .filter(c => !c.kind.startsWith("hang-") && judged(installOf.get(c.pid)))
-    .map(c => ({ ...c, install: installOf.get(c.pid) }));
-}
-
-/**
- * Round 123: the limits below a day that no judged installation pressed — with LIMIT_ACCOUNT the limiter is proven only
- * where one installation called a counterpart more often than such a limit allows in its window, so it had to spread the
- * calls. A day is no window of a run (the template's measured boundary).
- *
- * @param {{ install: number }[]} calls judgedCalls()
- * @param {{ name: string, match: object, limits: { max: number, seconds: number }[] }[]} counterparts apiLimits()
- */
-function limitSlack(calls, counterparts) {
-  const slack = [];
-  for (const d of counterparts) {
-    const per = new Map();
-    for (const c of calls.filter(c => fits(c, d.match))) {
-      per.set(c.install, (per.get(c.install) ?? 0) + 1);
-    }
-    const most = Math.max(0, ...per.values());
-    for (const limit of d.limits.filter(l => l.seconds < 86400)) {
-      if (most <= limit.max) {
-        slack.push(
-          `${d.name}: at most ${most} calls in one installation, never more than ${limit.max} in ${limit.seconds} s`,
-        );
-      }
-    }
-  }
-  return slack;
-}
+// Round 100: whether a counted call belongs to a declared counterpart — round 171: the one rule of test/fleet-suites.js
+// (host, hostPattern, network, port, kind, method, pathPattern, bodyPattern), which also judges every limit
+const { fits } = require("./fleet-suites.js");
 
 /**
  * Round 101 (krobi 2026-10-07 15:54): a value the adapter can be told for a writable state — another entry of `states`,
@@ -1824,7 +1815,8 @@ tests.integration(ADAPTER_DIR, {
     // after() judges with it). scripts/inventory-suites.mjs refuses a binding neither names: D06 then runs whole.
     // yamaha's own: OUTAGE_SHOWN grows by every fixture device once an outage suite named them (showsEveryDevice), and
     // fixtures holds the running fake devices — no plain value, so the state says whether they run; one a suite left
-    // running where the whole run had stopped them is stopped, and fixtureNative brings up new ones when a suite asks.
+    // running where the whole run had stopped them is stopped, and fixtureNative brings up new ones when a suite asks;
+    // seedRows are the rows the last fixtureNative set up (round 171), which every fresh start sets again before it seeds.
     const suite = require("./fleet-suites.js").withProtocol(harnessSuite, {
       RESOURCE_DIR,
       suiteState: () => ({
@@ -1832,9 +1824,11 @@ tests.integration(ADAPTER_DIR, {
         READ_ONLY: [...READ_ONLY],
         OUTAGE_SHOWN: { ...OUTAGE_SHOWN },
         fixtures: fixtures !== undefined,
+        seedRows: seedRows.map(row => ({ ...row })),
       }),
       restoreState: state => {
         counting = state.counting;
+        seedRows = state.seedRows.map(row => ({ ...row }));
         READ_ONLY.clear();
         state.READ_ONLY.forEach(id => READ_ONLY.add(id));
         for (const id of Object.keys(OUTAGE_SHOWN)) {
@@ -1857,6 +1851,7 @@ tests.integration(ADAPTER_DIR, {
         clearInstanceData(harness);
         watch = await watchObjectWrites(harness);
         await resetInstanceNative(harness, await fixtureNative());
+        await seedInstanceObjects(harness);
         await setSystemLanguage(harness, FIRST_LANGUAGE);
         seen = networkFiles();
         restarts = playControllerRestarts(harness, watch, NETWORK_HOOK);
@@ -2146,6 +2141,7 @@ tests.integration(ADAPTER_DIR, {
         harness = getHarness();
         clearInstanceData(harness);
         await resetInstanceNative(harness, await fixtureNative());
+        await seedInstanceObjects(harness);
         await setSystemLanguage(harness, SECOND_LANGUAGE);
         restarts = playControllerRestarts(harness, null);
         await harness.startAdapterAndWait(false, adapterEnv());
@@ -2188,6 +2184,7 @@ tests.integration(ADAPTER_DIR, {
         harness = getHarness();
         clearInstanceData(harness);
         await resetInstanceNative(harness, await fixtureNative({ volumeAsPercent: true }));
+        await seedInstanceObjects(harness);
         await setSystemLanguage(harness, FIRST_LANGUAGE);
         restarts = playControllerRestarts(harness, null);
         await harness.startAdapterAndWait(false, adapterEnv());
@@ -2277,10 +2274,10 @@ tests.integration(ADAPTER_DIR, {
         harness = getHarness();
         clearInstanceData(harness);
         watch = await watchObjectWrites(harness);
-        // The network search runs here (round 107, K18: every declared counterpart is reached): typed rows alone keep
-        // it off, and a device that goes away is where it searches again at its quick pace — the SSDP limit is measured
-        // on that. The fixture hook drops every datagram outside the run, so nothing on the network takes part.
-        await resetInstanceNative(harness, await fixtureNative({ discovery: "always" }));
+        // The network search runs (FIXTURE_NATIVE, round 107, K18: every declared counterpart is reached), and a device
+        // that goes away is where it searches again at its quick pace — the SSDP limit is measured on that.
+        await resetInstanceNative(harness, await fixtureNative());
+        await seedInstanceObjects(harness);
         showsEveryDevice();
         await setSystemLanguage(harness, FIRST_LANGUAGE);
         restarts = playControllerRestarts(harness, watch, NETWORK_HOOK);
@@ -2384,8 +2381,8 @@ tests.integration(ADAPTER_DIR, {
 
     // Round 113 (the limits count each installation on its own, rule 9 of the tool: what was blocked stays blocked): the
     // instance restarts right after its first start, the data folder kept as a host keeps it. An adapter that fetches
-    // everything again on every start calls its account twice within a minute — the limit test of the next suite judges
-    // this installation with both processes. Placed before `one counterpart hangs`, whose limit test reads it.
+    // everything again on every start calls its account twice within a minute — the limit judgement of
+    // test/fleet-suites.js (round 171, over the whole run) judges this installation with both processes.
     suite("a restart right after the start", getHarness => {
       let harness;
       let watch;
@@ -2402,6 +2399,7 @@ tests.integration(ADAPTER_DIR, {
         countThisInstallation();
         watch = await watchObjectWrites(harness);
         await resetInstanceNative(harness, await fixtureNative());
+        await seedInstanceObjects(harness);
         await setSystemLanguage(harness, FIRST_LANGUAGE);
         const since = Date.now();
         restarts = playControllerRestarts(harness, watch, NETWORK_HOOK);
@@ -2435,7 +2433,8 @@ tests.integration(ADAPTER_DIR, {
 
     // Round 100 (krobi 2026-10-07 10:12/10:14): one counterpart hangs from the start — the adapter reaches every other one
     // before it gives up on the hung one, so one device never blocks another. Every call of this run and the one before
-    // goes to a counterpart the adapter declares in src/lib/api-limits.json, and stays within every limit there.
+    // goes to a counterpart the adapter declares in src/lib/api-limits.json; its limits test/fleet-suites.js judges over
+    // the whole run and presses (round 171).
     suite("one counterpart hangs", getHarness => {
       let harness;
       let watch;
@@ -2447,9 +2446,10 @@ tests.integration(ADAPTER_DIR, {
         clearInstanceData(harness);
         countThisInstallation();
         watch = await watchObjectWrites(harness);
-        // The network search runs as in "counterpart gone and back", whose starts name the channels judged here: a hung
-        // receiver must not hold the search back either.
-        await resetInstanceNative(harness, await fixtureNative({ discovery: "always" }));
+        // The network search runs (FIXTURE_NATIVE) as in "counterpart gone and back", whose starts name the channels
+        // judged here: a hung receiver must not hold the search back either.
+        await resetInstanceNative(harness, await fixtureNative());
+        await seedInstanceObjects(harness);
         showsEveryDevice();
         await setSystemLanguage(harness, FIRST_LANGUAGE);
         restarts = playControllerRestarts(harness, watch, NETWORK_HOOK);
@@ -2519,54 +2519,6 @@ tests.integration(ADAPTER_DIR, {
           `calls to counterparts src/lib/api-limits.json does not declare:\n${unknown.join("\n")}`,
         );
       });
-
-      it("stays within every limit it declares", function () {
-        // round 113 (govee inv4): each installation counts on its own — a suite begins one in clearInstanceData; a
-        // process belongs to the installation its first call falls in, with the restarts the host plays in it;
-        // round 123: only the installations judgedCalls() keeps
-        const calls = judgedCalls();
-        const over = [];
-        for (const d of apiLimits()) {
-          for (const limit of d.limits) {
-            const lanes = new Map();
-            for (const c of calls.filter(c => fits(c, d.match))) {
-              const lane = `${limit.per === "host" ? c.host : "account"}, installation ${c.install}`;
-              lanes.set(lane, [...(lanes.get(lane) ?? []), c]);
-            }
-            for (const [lane, sent] of lanes) {
-              for (let j = 0; j < sent.length; j++) {
-                let held = 1;
-                for (let i = 0; i < j; i++) {
-                  if (sent[j].t - (sent[i].answered ?? sent[i].t) < limit.seconds * 1000) {
-                    held++;
-                  }
-                }
-                if (held > limit.max) {
-                  over.push(
-                    `${d.name} (${lane}): ${held} calls within ${limit.seconds} s, at most ${limit.max} (${limit.source})`,
-                  );
-                  break;
-                }
-              }
-            }
-          }
-        }
-        assert.deepStrictEqual(over, [], `calls above a declared limit:\n${over.join("\n")}`);
-      });
-
-      // Round 123 (homeconnect 2026-10-15): a smaller account for the counted starts proves the limit only when it
-      // pressed it
-      it("puts its limiter under pressure when the counted starts get a smaller account", function () {
-        if (!LIMIT_ACCOUNT) {
-          return;
-        }
-        const slack = limitSlack(judgedCalls(), apiLimits());
-        assert.deepStrictEqual(
-          slack,
-          [],
-          `the smaller account never put the limiter under pressure:\n${slack.join("\n")}`,
-        );
-      });
     });
 
     // Round 107 (W100-5): the same rule while the adapter already runs — a device that answered and then stops answering
@@ -2586,6 +2538,7 @@ tests.integration(ADAPTER_DIR, {
         countThisInstallation();
         watch = await watchObjectWrites(harness);
         await resetInstanceNative(harness, await fixtureNative());
+        await seedInstanceObjects(harness);
         showsEveryDevice();
         await setSystemLanguage(harness, FIRST_LANGUAGE);
         restarts = playControllerRestarts(harness, watch, NETWORK_HOOK);
@@ -2673,6 +2626,7 @@ tests.integration(ADAPTER_DIR, {
           harness = getHarness();
           clearInstanceData(harness);
           await resetInstanceNative(harness, await fixtureNative());
+          await seedInstanceObjects(harness);
           const plan = listenPortPlan();
           held = await takePorts(plan.taken, plan.address);
           const seen = networkFiles();
@@ -2754,6 +2708,7 @@ tests.integration(ADAPTER_DIR, {
         clearInstanceData(harness);
         watch = await watchObjectWrites(harness);
         await resetInstanceNative(harness, await fixtureNative());
+        await seedInstanceObjects(harness);
         showsEveryDevice();
         await setSystemLanguage(harness, FIRST_LANGUAGE);
         restarts = playControllerRestarts(harness, watch, NETWORK_HOOK);
@@ -2791,10 +2746,14 @@ tests.integration(ADAPTER_DIR, {
         );
       });
 
+      // Round 171 (hueemu 2026-11-07): only a write that is a command asks for a call — the adapter's own settings and
+      // a list offering only its current entry reach no counterpart
       it("reaches a counterpart with its commands", function () {
+        const local = new Set(LOCAL_STATES.map(id => `${NS}${id}`));
+        const commands = command.writes.filter(w => !local.has(w.id) && !w.sole);
         assert.ok(
-          command.writes.length === 0 || command.calls.length > 0,
-          `none of ${command.writes.length} commands reached a counterpart in its own context — a queue that started before the command, or no device command at all: the suite judged nothing`,
+          commands.length === 0 || command.calls.length > 0,
+          `none of ${commands.length} commands reached a counterpart in its own context — a queue that started before the command, or no device command at all: the suite judged nothing`,
         );
       });
 
@@ -2843,6 +2802,7 @@ tests.integration(ADAPTER_DIR, {
         clearInstanceData(harness);
         watch = await watchObjectWrites(harness);
         await resetInstanceNative(harness, await fixtureNative({ rows: [RESERVED_ROW] }));
+        await seedInstanceObjects(harness);
         await setSystemLanguage(harness, FIRST_LANGUAGE);
         restarts = playControllerRestarts(harness, watch);
         await harness.startAdapterAndWait(false, adapterEnv());
@@ -2892,6 +2852,7 @@ tests.integration(ADAPTER_DIR, {
           clearInstanceData(harness);
           const seen = networkFiles();
           await resetInstanceNative(harness, await fixtureNative({ [ADDRESS_KEY]: CHOSEN_ADDRESS }));
+          await seedInstanceObjects(harness);
           restarts = playControllerRestarts(harness, null, NETWORK_HOOK);
           await harness.startAdapterAndWait(false, adapterEnv(NETWORK_HOOK));
           await feedFixtures(harness);
@@ -2936,6 +2897,7 @@ tests.integration(ADAPTER_DIR, {
           harness = getHarness();
           clearInstanceData(harness);
           await resetInstanceNative(harness, await fixtureNative({ [ADDRESS_KEY]: MISSING_ADDRESS }));
+          await seedInstanceObjects(harness);
           restarts = playControllerRestarts(harness, null, NETWORK_HOOK);
           await harness.startAdapterAndWait(false, adapterEnv(NETWORK_HOOK));
           // The fixtures reach the adapter on every address — that it keeps working. No waitForAdapterWork: a
@@ -2989,8 +2951,9 @@ tests.integration(ADAPTER_DIR, {
           harness = getHarness();
           clearInstanceData(harness);
           watch = await watchObjectWrites(harness);
-          // Round 105: the typed row of the device table — its id falls back to the room name (DB-04)
+          // Round 105: the typed device — its id falls back to the room name (DB-04)
           await resetInstanceNative(harness, await fixtureNative({ typedRow: true }));
+          await seedInstanceObjects(harness);
           showsEveryDevice();
           await setSystemLanguage(harness, FIRST_LANGUAGE);
           restarts = playControllerRestarts(harness, watch, NETWORK_HOOK);
@@ -3107,15 +3070,16 @@ tests.integration(ADAPTER_DIR, {
         });
 
         it("writes no file for a report", function () {
+          // round 171 (homeconnect 2026-11-07): a file the adapter process writes while no report is made too is its own
+          // record — a hand-over of its request times that a kill or a crash must not lose fell into the window
+          const writes = fileWrites();
+          const outside = writes.filter(w => w.t < reports.start || w.t > reports.end).map(w => w.path);
+          const own = f => outside.some(p => p === f || p.endsWith(`${path.sep}${f}`));
           const files = [...new Set([...Object.keys(reports.files), ...Object.keys(reports.filesAfter)])];
-          const changed = files.filter(f => reports.files[f] !== reports.filesAfter[f]);
+          const changed = files.filter(f => reports.files[f] !== reports.filesAfter[f] && !own(f));
           // round 104: anywhere — the network hook notes every file the adapter process writes (os.tmpdir too)
           const anywhere = [
-            ...new Set(
-              fileWrites()
-                .filter(w => w.t >= reports.start && w.t <= reports.end)
-                .map(w => w.path),
-            ),
+            ...new Set(writes.filter(w => w.t >= reports.start && w.t <= reports.end && !own(w.path)).map(w => w.path)),
           ];
           const all = [...changed, ...anywhere.filter(f => !changed.includes(f))];
           assert.deepStrictEqual(all, [], `files the reports wrote, changed or removed:\n${all.join("\n")}`);
@@ -3335,7 +3299,10 @@ tests.integration(ADAPTER_DIR, {
           await seedPrevious(harness, previous);
           await seedInstanceData(harness, previous);
           await restoreMaskedSecrets(harness);
-          await resetInstanceNative(harness, await fixtureNative({ legacyRows: devicesNotFinal(previous).length > 0 }));
+          await resetInstanceNative(
+            harness,
+            await fixtureNative({ table: true, legacyRows: devicesNotFinal(previous).length > 0 }),
+          );
           // Back to the state the captures show — the fixtures start switched on.
           fixtures.power(false);
           await setSystemLanguage(harness, FIRST_LANGUAGE);
@@ -3435,7 +3402,10 @@ tests.integration(ADAPTER_DIR, {
           // and move at the next start — the second one below, as the host gives it after an update
           // or a reboot. From 3.0.0 on the table carries the final id next to the address; a 3.x tree
           // started with 2.x rows is a state no installation reaches.
-          await resetInstanceNative(harness, await fixtureNative({ legacyRows: devicesNotFinal(previous).length > 0 }));
+          await resetInstanceNative(
+            harness,
+            await fixtureNative({ table: true, legacyRows: devicesNotFinal(previous).length > 0 }),
+          );
           // The inventory was written in FIRST_LANGUAGE: labels an adapter localises itself (`states`)
           // only compare in the same language.
           await setSystemLanguage(harness, FIRST_LANGUAGE);
@@ -3696,6 +3666,7 @@ tests.integration(ADAPTER_DIR, {
       clearInstanceData,
       resetInstanceNative,
       fixtureNative,
+      seedInstanceObjects,
       setSystemLanguage,
       playControllerRestarts,
       restartAsTheHost,
@@ -3706,6 +3677,9 @@ tests.integration(ADAPTER_DIR, {
       dumpStates,
       withinDeadline,
       readCalls,
+      PACING_HOOKS,
+      countThisInstallation,
+      stopCounting,
     });
   },
 });

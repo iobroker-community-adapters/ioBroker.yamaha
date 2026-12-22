@@ -52,8 +52,10 @@ vi.mock("node:net", () => ({
   },
 }));
 
-import { YncaClient } from "./ynca-client";
+import { heldFactory, YNCA_CONNECTION_COUNTERPART, YNCA_CONNECTIONS, YncaClient } from "./ynca-client";
 import type { YncaSocket } from "./ynca-client";
+import { HostHold, windowsOf } from "../host-hold";
+import { API_COUNTERPARTS } from "../api-limits";
 
 // Test timers back onto the global clock so vi.useFakeTimers() drives them; in
 // production the adapter injects this.setTimeout (the lib uses no native timer).
@@ -79,6 +81,8 @@ class FakeSocket implements YncaSocket {
   public written: string[] = [];
   /** The raw bytes of every write — the charset of a line shows only here. */
   public writtenBytes: Buffer[] = [];
+  /** When each write went out, on the (fake) clock. */
+  public writtenAt: number[] = [];
   public destroyed = false;
   private dataHandler?: (chunk: Uint8Array | string) => void;
   private connectHandler?: () => void;
@@ -89,6 +93,7 @@ class FakeSocket implements YncaSocket {
     const bytes = typeof data === "string" ? Buffer.from(data, "utf8") : Buffer.from(data);
     this.writtenBytes.push(bytes);
     this.written.push(bytes.toString("utf8"));
+    this.writtenAt.push(Date.now());
   }
   public destroy(): void {
     this.destroyed = true;
@@ -162,7 +167,49 @@ describe("YncaClient", () => {
     void client.send("MAIN", "ZONENAME", "Küche", "latin1");
     void client.send("MAIN", "ZONENAME", "A\r\n@MAIN:PWR=Standby");
     await drain();
-    expect(sockets[0].writtenBytes).toEqual([Buffer.from("@MAIN:ZONENAME=Küche\r\n", "latin1")]);
+    // The bracket's closing marker follows at the gate's spacing — 0 here, so it is on the wire already.
+    const lines = sockets[0].writtenBytes.filter(bytes => bytes.toString("latin1") !== "@SYS:VERSION=?\r\n");
+    expect(lines).toEqual([Buffer.from("@MAIN:ZONENAME=Küche\r\n", "latin1")]);
+  });
+
+  // Round 171: the inventory's press lowers the declared YNCA limit, and every line counts in its window — a fixed
+  // 100 ms inside the bracket put three lines into a window lowered to two.
+  test("keeps the gate's spacing between the lines of a bracket, as between two commands", async () => {
+    vi.useFakeTimers();
+    try {
+      const { factory, sockets } = fixtureFactory();
+      const client = new YncaClient(
+        "1.2.3.4",
+        testTimers,
+        new CommandGate({ minSpacingMs: 300, timers: testTimers }),
+        factory,
+      );
+      const connected = client.connect();
+      sockets[0].emitConnect();
+      await connected;
+      const start = Date.now();
+      client.get("SYS", "MODELNAME");
+      // Background traffic within the last two seconds: the write opens with a marker.
+      const sent = client.send("MAIN", "PWR", "On");
+      await vi.advanceTimersByTimeAsync(300);
+      sockets[0].emitData("@SYS:VERSION=1.00\r\n");
+      await vi.advanceTimersByTimeAsync(299);
+      expect(sockets[0].written).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(1);
+      await vi.advanceTimersByTimeAsync(300);
+      sockets[0].emitData("@SYS:VERSION=1.00\r\n");
+      await sent;
+      expect(sockets[0].written).toEqual([
+        "@SYS:MODELNAME=?\r\n",
+        "@SYS:VERSION=?\r\n",
+        "@MAIN:PWR=On\r\n",
+        "@SYS:VERSION=?\r\n",
+      ]);
+      expect(sockets[0].writtenAt.map(t => t - start)).toEqual([0, 300, 600, 900]);
+      client.close();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("sends a GET as =? terminated line", async () => {
@@ -580,10 +627,10 @@ describe("YncaClient on a real TCP socket", () => {
 });
 
 describe("YncaClient refusal attribution (#615, bracketed since audit 2026-09-24 B3)", () => {
-  // Real-time wait: a bracketed exchange keeps the 100 ms line spacing on the gate's timers.
+  // Real-time wait: a bracketed exchange waits for the gate's spacing between its lines on the gate's timers.
   const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
   /**
-   * Wait until the condition holds — the gate paces lines 100 ms apart in real time, and a fixed
+   * Wait until the condition holds — the lines go out on the gate's timers in real time, and a fixed
    * sleep was too short on a loaded machine (the full suite failed it now and then).
    *
    * @param condition what has to hold
@@ -706,7 +753,7 @@ describe("YncaClient refusal attribution (#615, bracketed since audit 2026-09-24
 describe("YncaClient key presses and read-backs (audit 2026-09-29, B2/B3)", () => {
   const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
   /**
-   * Wait until the condition holds — the gate paces lines 100 ms apart in real time, and a fixed
+   * Wait until the condition holds — the lines go out on the gate's timers in real time, and a fixed
    * sleep was too short on a loaded machine (the full suite failed it now and then).
    *
    * @param condition what has to hold
@@ -998,5 +1045,104 @@ describe("YncaClient write failures (audit 2026-09-02)", () => {
     client.onDrop(r => (reason = r));
     sockets[0].emitClose();
     expect(reason?.message).toBe("read after end");
+  });
+});
+
+describe("YncaClient connections in the receiver's declared windows (round 171)", () => {
+  /** A socket that keeps every handler, as a node:net socket does. */
+  class ListeningSocket implements YncaSocket {
+    public readonly handlers: Record<"connect" | "close" | "error", Array<(err?: Error) => void>> = {
+      connect: [],
+      close: [],
+      error: [],
+    };
+    public write(): void {}
+    public destroy(): void {}
+    public onData(): void {}
+    public onConnect(handler: () => void): void {
+      this.handlers.connect.push(handler);
+    }
+    public onClose(handler: () => void): void {
+      this.handlers.close.push(handler);
+    }
+    public onError(handler: (err: Error) => void): void {
+      this.handlers.error.push(handler as (err?: Error) => void);
+    }
+    public emit(event: "connect" | "close" | "error", err?: Error): void {
+      this.handlers[event].forEach(handler => handler(err));
+    }
+  }
+
+  const opener = (): {
+    factory: (host: string) => ListeningSocket;
+    opened: Array<{ host: string; socket: ListeningSocket }>;
+  } => {
+    const opened: Array<{ host: string; socket: ListeningSocket }> = [];
+    return {
+      opened,
+      factory: host => {
+        const socket = new ListeningSocket();
+        opened.push({ host, socket });
+        return socket;
+      },
+    };
+  };
+
+  test("the process's connections pass the windows api-limits.json declares for them", () => {
+    const declared = API_COUNTERPARTS.find(c => c.name === YNCA_CONNECTION_COUNTERPART);
+    expect(declared?.limits.length).toBeGreaterThan(0);
+    expect(windowsOf(YNCA_CONNECTION_COUNTERPART)).toEqual(declared?.limits);
+    expect(YNCA_CONNECTIONS).toBeInstanceOf(HostHold);
+  });
+
+  test("a connection beyond the window is refused at once: no socket, the connect rejects", async () => {
+    const hold = new HostHold(() => 0, [{ max: 2, seconds: 60, per: "host", source: "pressed" }]);
+    const { factory, opened } = opener();
+    const held = heldFactory(factory, hold);
+    for (let i = 0; i < 2; i++) {
+      const client = new YncaClient("10.0.0.9", testTimers, testGate(), held);
+      const connected = client.connect();
+      opened[i].socket.emit("connect");
+      await connected;
+    }
+    const third = new YncaClient("10.0.0.9", testTimers, testGate(), held);
+    await expect(third.connect()).rejects.toThrow(/YNCA connection to 10\.0\.0\.9 not opened/);
+    expect(opened).toHaveLength(2);
+    // another receiver's windows are its own
+    const other = new YncaClient("10.0.0.10", testTimers, testGate(), held);
+    const connected = other.connect();
+    opened[2].socket.emit("connect");
+    await connected;
+    expect(opened.map(entry => entry.host)).toEqual(["10.0.0.9", "10.0.0.9", "10.0.0.10"]);
+  });
+
+  test("a connection holds its place until a window after it failed", async () => {
+    let now = 0;
+    const hold = new HostHold(() => now, [{ max: 1, seconds: 60, per: "host", source: "pressed" }]);
+    const { factory, opened } = opener();
+    const held = heldFactory(factory, hold);
+    const first = new YncaClient("10.0.0.9", testTimers, testGate(), held).connect();
+    now = 5_000;
+    opened[0].socket.emit("error", new Error("connect ECONNREFUSED"));
+    await expect(first).rejects.toThrow(/ECONNREFUSED/);
+    now = 64_999;
+    await expect(new YncaClient("10.0.0.9", testTimers, testGate(), held).connect()).rejects.toThrow(/not opened/);
+    now = 65_000;
+    const next = new YncaClient("10.0.0.9", testTimers, testGate(), held);
+    const connected = next.connect();
+    opened[1].socket.emit("connect");
+    await connected;
+    expect(opened).toHaveLength(2);
+  });
+
+  test("a factory that throws ends its place, so the receiver is never held for good", async () => {
+    let now = 0;
+    const hold = new HostHold(() => now, [{ max: 1, seconds: 60, per: "host", source: "pressed" }]);
+    const held = heldFactory(() => {
+      throw new Error("bad options");
+    }, hold);
+    await expect(new YncaClient("10.0.0.9", testTimers, testGate(), held).connect()).rejects.toThrow(/bad options/);
+    now = 60_000;
+    expect(hold.tryTake("10.0.0.9")).toBeTypeOf("function");
   });
 });

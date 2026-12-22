@@ -1,4 +1,5 @@
 import { sameDevice, type DeviceIdentity } from "./device-identity";
+import type { DataFileRead } from "./data-file";
 import type { DeviceRecord } from "./types";
 import { errText } from "./err-text";
 
@@ -9,12 +10,12 @@ import { errText } from "./err-text";
  */
 export interface DiscoveredStoreDeps {
   /**
-   * Read the store file's content; resolve undefined when the file does not exist — and ONLY then: any other failure
-   * rejects (an unreadable store is not an empty one, review 2026-10-05, A2).
+   * Read the store file: its value, nothing when the file does not exist — and ONLY then —, or why it cannot be used
+   * (an unreadable store is not an empty one, review 2026-10-05, A2).
    */
-  read(): Promise<string | undefined>;
-  /** Replace the store file's content (atomically). */
-  write(content: string): Promise<void>;
+  read(): DataFileRead;
+  /** Replace the store file's content (atomically); throws when it cannot be written. */
+  write(value: unknown): void;
   /** Logger for diagnostics. */
   log: { debug(message: string): void };
 }
@@ -36,38 +37,27 @@ export interface ListRead<T> {
 /**
  * Read one JSON list file — the one reader of the three stores (`discovered.json`, `excluded.json`, `ignored.json`).
  * Only a missing file is an empty list. An empty file is a write that was cut off (a power cut between the truncate and
- * the write of the earlier non-atomic writer), not an empty list.
+ * the write of the earlier non-atomic writer), not an empty list — it holds no JSON, so the read names it unusable.
  *
  * @param deps file access
  * @param isItem whether a parsed entry is usable — the others are dropped
  * @returns the entries and whether the file could be read
  */
-export async function readJsonList<T>(
+export function readJsonList<T>(
   deps: Pick<DiscoveredStoreDeps, "read">,
   isItem: (entry: unknown) => entry is T,
-): Promise<ListRead<T>> {
-  let raw: string | undefined;
-  try {
-    raw = await deps.read();
-  } catch (e) {
-    return { items: [], readable: false, problem: errText(e) };
+): ListRead<T> {
+  const { value, error } = deps.read();
+  if (error !== undefined) {
+    return { items: [], readable: false, problem: error };
   }
-  if (raw === undefined) {
+  if (value === undefined) {
     return { items: [], readable: true };
   }
-  if (raw.trim() === "") {
-    return { items: [], readable: false, problem: "the file is empty" };
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (e) {
-    return { items: [], readable: false, problem: errText(e) };
-  }
-  if (!Array.isArray(parsed)) {
+  if (!Array.isArray(value)) {
     return { items: [], readable: false, problem: "the file holds no list" };
   }
-  return { items: parsed.filter(isItem), readable: true };
+  return { items: value.filter(isItem), readable: true };
 }
 
 /**
@@ -97,18 +87,17 @@ function isRecord(entry: unknown): entry is DeviceRecord {
 }
 
 /**
- * Read the devices remembered from earlier auto-discovery runs. A missing store is an empty list; an unreadable one is an
- * empty list too, but `unreadable` is told — never a reason to delete a remembered device's tree or to write over the file.
+ * Read the devices `discovered.json` remembers from the search of a version before 3.5.0 — read once, when the device
+ * list moves into the device objects (`takeOverDeviceLists`); nothing writes the file any more, so a return to 3.3.0 still
+ * finds it. A missing file is an empty list; an unreadable one is an empty list too, but `unreadable` is told — the move
+ * then waits for a start that can read it.
  *
  * @param deps file access and logger
  * @param unreadable told why, when the file exists but cannot be read
  * @returns the remembered device records (empty when none/unreadable)
  */
-export async function readDiscovered(
-  deps: DiscoveredStoreDeps,
-  unreadable?: (problem: string) => void,
-): Promise<DeviceRecord[]> {
-  return itemsOf(await readJsonList(deps, isRecord), unreadable);
+export function readDiscovered(deps: DiscoveredStoreDeps, unreadable?: (problem: string) => void): DeviceRecord[] {
+  return itemsOf(readJsonList(deps, isRecord), unreadable);
 }
 
 /**
@@ -116,29 +105,17 @@ export async function readDiscovered(
  *
  * @param deps file access and logger
  * @param what the store's name, for the log line
- * @param content the JSON to store
+ * @param entries the entries to store
  * @returns whether the file was written
  */
-async function writeList(deps: DiscoveredStoreDeps, what: string, content: string): Promise<boolean> {
+function writeList(deps: DiscoveredStoreDeps, what: string, entries: readonly unknown[]): boolean {
   try {
-    await deps.write(content);
+    deps.write(entries);
     return true;
   } catch (e) {
     deps.log.debug(`${what} store: write failed (${errText(e)})`);
     return false;
   }
-}
-
-/**
- * Persist the devices found by auto-discovery so a device in deep standby survives a restart. A write failure is logged
- * and swallowed — it costs the standby protection until the next successful write, it must not break startup.
- *
- * @param deps file access and logger
- * @param devices the device records to remember
- * @returns whether the file was written
- */
-export function writeDiscovered(deps: DiscoveredStoreDeps, devices: DeviceRecord[]): Promise<boolean> {
-  return writeList(deps, "discovered", JSON.stringify(devices));
 }
 
 /**
@@ -162,11 +139,8 @@ function isId(entry: unknown): entry is string {
  * @param unreadable told why, when the file exists but cannot be read
  * @returns the ignored device ids (empty when none/unreadable)
  */
-export async function readIgnored(
-  deps: DiscoveredStoreDeps,
-  unreadable?: (problem: string) => void,
-): Promise<string[]> {
-  return itemsOf(await readJsonList(deps, isId), unreadable);
+export function readIgnored(deps: DiscoveredStoreDeps, unreadable?: (problem: string) => void): string[] {
+  return itemsOf(readJsonList(deps, isId), unreadable);
 }
 
 /**
@@ -177,8 +151,8 @@ export async function readIgnored(
  * @param ids the device ids to keep out of auto-discovery
  * @returns whether the file was written
  */
-export function writeIgnored(deps: DiscoveredStoreDeps, ids: readonly string[]): Promise<boolean> {
-  return writeList(deps, "ignored", JSON.stringify([...new Set(ids)]));
+export function writeIgnored(deps: DiscoveredStoreDeps, ids: readonly string[]): boolean {
+  return writeList(deps, "ignored", [...new Set(ids)]);
 }
 
 /** One device the user deleted from the card list — kept out of every following search. */
@@ -212,11 +186,8 @@ function isExcludedEntry(entry: unknown): entry is ExcludedEntry {
  * @param unreadable told why, when the file exists but cannot be read
  * @returns the entries (empty when none/unreadable)
  */
-export async function readExcluded(
-  deps: DiscoveredStoreDeps,
-  unreadable?: (problem: string) => void,
-): Promise<ExcludedEntry[]> {
-  return itemsOf(await readJsonList(deps, isExcludedEntry), unreadable);
+export function readExcluded(deps: DiscoveredStoreDeps, unreadable?: (problem: string) => void): ExcludedEntry[] {
+  return itemsOf(readJsonList(deps, isExcludedEntry), unreadable);
 }
 
 /**
@@ -227,12 +198,12 @@ export async function readExcluded(
  * @param entries the entries to keep out of auto-discovery
  * @returns whether the file was written
  */
-export function writeExcluded(deps: DiscoveredStoreDeps, entries: readonly ExcludedEntry[]): Promise<boolean> {
+export function writeExcluded(deps: DiscoveredStoreDeps, entries: readonly ExcludedEntry[]): boolean {
   const byId = new Map<string, ExcludedEntry>();
   for (const entry of entries) {
     byId.set(entry.id, entry);
   }
-  return writeList(deps, "excluded", JSON.stringify([...byId.values()]));
+  return writeList(deps, "excluded", [...byId.values()]);
 }
 
 /**

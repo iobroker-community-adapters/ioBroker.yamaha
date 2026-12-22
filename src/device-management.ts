@@ -10,17 +10,10 @@ import {
 } from "@iobroker/dm-utils";
 import { tName } from "./lib/i18n";
 import { iconForModel, volumeIndicatorIcon } from "./lib/device-type";
-import { type DeviceStores, deviceStoresOf, rememberedDevices } from "./lib/device-stores";
+import { type DeviceStores, rememberedDevices } from "./lib/device-stores";
+import { deviceListsOf, type DeviceLists } from "./lib/device-list";
 import { errText } from "./lib/err-text";
-import {
-  isDottedQuad,
-  LABEL_RANK,
-  parseDevices,
-  rowDeviceId,
-  sanitizeId,
-  unionDevices,
-  type DeviceRow,
-} from "./lib/pure-helpers";
+import { isDottedQuad, LABEL_RANK, parseDevices, sanitizeId, unionDevices, type DeviceRow } from "./lib/pure-helpers";
 import { deviceIdFor } from "./lib/device-id";
 import { sameDevice } from "./lib/device-identity";
 import { identifyDevice } from "./lib/identify-device";
@@ -37,43 +30,63 @@ import { TRANSPORT_LABELS } from "./lib/ready-line";
 
 /** The adapter methods this backend needs beyond the plain ioBroker surface. */
 export interface DeviceOwner {
-  /** Stop supervising a device and delete its object tree. */
-  removeDevice(deviceId: string): Promise<void>;
+  /** Stop supervising a device and delete its object tree — answers whether the tree is gone. */
+  removeDevice(deviceId: string): Promise<boolean>;
   /** Switch one device's volume datapoints to percent (or back) and rebuild them at once. */
   setVolumePercent(deviceId: string, on: boolean): Promise<void>;
   /** Forget the session's deletes of these ids and search the network now. */
   rediscoverNow(lifted: readonly string[]): void;
   /** Merge into a device object through the adapter's one write chain per device. */
   writeDeviceObject(deviceId: string, patch: ioBroker.PartialObject): Promise<void>;
+  /**
+   * Bring the running set in line with the device list after a change — never rejects, nothing restarts. The ids
+   * `admitted` were entered by hand again: an earlier delete of them in this session is over.
+   */
+  deviceListChanged(admitted?: readonly string[]): Promise<void>;
+  /** The one owner of the found/deleted lists — the adapter's own, so both write on one chain (review 2026-10-05, A31). */
+  readonly stores: DeviceStores;
 }
 
 /**
  * ioBroker device-manager backend: the Yamaha receivers as cards showing the live model,
  * the IP, and which protocols (YNCA/MusicCast/XML) are connected right now, with a manual
- * add-by-IP dialog. The card list follows the running set — the manual `native.devices`
- * table plus the auto-discovered devices (`unionDevices`, a manual entry wins) — so it
- * matches exactly what the adapter runs. "Yamaha" is never a card line: it is the whole adapter.
+ * add-by-IP dialog. The card list follows the running set — the devices entered by hand plus
+ * the found ones, both read off their device objects (`device-list.ts`; `unionDevices`, an entered
+ * device wins) — so it matches exactly what the adapter runs. Every change writes a device object
+ * and restarts nothing: the adapter follows the list at once (`deviceListChanged`). "Yamaha" is never
+ * a card line: it is the whole adapter.
  *
  * The adapter it runs in is its owner: the delete, the percent switch, the re-admission and every device-object write
  * reach into it. That surface is a type, not a guess at runtime — the duck-typed lookup with fallback branches existed
  * for a test double only (review 2026-10-05, G).
  */
 export class YamahaDeviceManagement extends DeviceManagement<AdapterInstance & DeviceOwner> {
-  /** The one owner of the found/deleted lists — the adapter's own, so both write on one chain (review 2026-10-05, A31). */
-  private readonly stores: DeviceStores;
-
   /**
-   * @param adapter the running adapter
-   * @param stores the adapter's store owner; a backend built on its own (a test) makes its own
+   * The adapter's store owner (see {@link DeviceOwner.stores}).
+   *
+   * @returns the owner
    */
-  public constructor(adapter: AdapterInstance & DeviceOwner, stores: DeviceStores = deviceStoresOf(adapter)) {
-    super(adapter);
-    this.stores = stores;
+  private get stores(): DeviceStores {
+    return this.adapter.stores;
   }
 
-  /** The instance object id whose `native` holds the manual device table. */
-  private get objId(): string {
-    return `system.adapter.${this.adapter.namespace}`;
+  /**
+   * The device list as the device objects carry it.
+   *
+   * @returns the entered and the found devices
+   */
+  private async lists(): Promise<DeviceLists> {
+    return deviceListsOf(await this.adapter.getDevicesAsync(), this.adapter.namespace);
+  }
+
+  /**
+   * Tell the adapter the list changed — behind the handler's answer: moving a device waits for its attempt in flight,
+   * and the dialog must not wait for that.
+   *
+   * @param admitted the ids entered by hand again (see {@link DeviceOwner.deviceListChanged})
+   */
+  private listChanged(admitted?: readonly string[]): void {
+    void this.adapter.deviceListChanged(admitted);
   }
 
   /**
@@ -86,43 +99,6 @@ export class YamahaDeviceManagement extends DeviceManagement<AdapterInstance & D
    */
   private async writeDevice(deviceId: string, patch: ioBroker.PartialDeviceObject): Promise<void> {
     await this.adapter.writeDeviceObject(deviceId, patch);
-  }
-
-  /**
-   * Write the device table as the LAST step, behind the handler's answer: writing the instance's
-   * `native` restarts the adapter, and a handler that awaits it never answers; the device-object
-   * writes before it finish first (audit 2026-09-29, A37 — the delete did this already).
-   *
-   * @param rows the table to write
-   * @param what what the write is for, for the error line
-   */
-  private scheduleTableWrite(rows: DeviceRow[], what: string): void {
-    this.adapter.setTimeout(() => {
-      this.writeManual(rows).catch((e: unknown) =>
-        this.adapter.log.error(`could not update the device table ${what} (${errText(e)})`),
-      );
-    }, 0);
-  }
-
-  /** Read the manual device table (`native.devices`) as raw rows, keeping the name. */
-  private async readManual(): Promise<DeviceRow[]> {
-    const obj = await this.adapter.getForeignObjectAsync(this.objId);
-    const devices = (obj?.native as { devices?: unknown } | undefined)?.devices;
-    if (!Array.isArray(devices)) {
-      return [];
-    }
-    return devices.filter(
-      (d): d is DeviceRow => !!d && typeof (d as DeviceRow).ip === "string" && (d as DeviceRow).ip.length > 0,
-    );
-  }
-
-  /**
-   * Persist the manual device table; writing `native.*` restarts the adapter with the new set.
-   *
-   * @param rows the manual rows to store
-   */
-  private async writeManual(rows: DeviceRow[]): Promise<void> {
-    await this.adapter.extendForeignObjectAsync(this.objId, { native: { devices: rows } });
   }
 
   /**
@@ -143,7 +119,7 @@ export class YamahaDeviceManagement extends DeviceManagement<AdapterInstance & D
       return;
     }
     // A device just added through the dialog has no object yet — seed the shape
-    // `ensureDeviceHeader` completes on the next start, so the answer has somewhere to live.
+    // `ensureDeviceHeader` completes when it starts, so the answer has somewhere to live.
     await this.writeDevice(deviceId, {
       type: "device",
       common: { name: deviceId },
@@ -152,22 +128,17 @@ export class YamahaDeviceManagement extends DeviceManagement<AdapterInstance & D
   }
 
   /**
-   * The running device set as cards: the manual table AND the discovery store, exactly the
-   * union the adapter itself runs (`unionDevices`), so the list matches what is live. The table is read by the
-   * adapter's own parser (`parseDevices`: valid rows, no reserved id, the first row of an id) — a second copy of its
-   * rules stood here (review 2026-10-05, E) — and a deleted device a failed write left in the store gets no card (A31).
+   * The running device set as cards: the entered devices AND the found ones, exactly the
+   * union the adapter itself runs (`unionDevices`), so the list matches what is live. The entered devices are read by
+   * the adapter's own parser (`parseDevices`) — a second copy of its rules stood here (review 2026-10-05, E) — and a
+   * deleted device a failed write left behind gets no card (A31).
    *
+   * @param entered the entered devices, when the caller has read them already
    * @returns the cards
    */
-  private async cards(): Promise<CardDevice[]> {
-    const rows = await this.readManual();
-    const names = new Map<string, string>();
-    for (const row of rows) {
-      const id = rowDeviceId(row);
-      if (!names.has(id)) {
-        names.set(id, row.name && row.name.length > 0 ? row.name : row.ip);
-      }
-    }
+  private async cards(entered?: DeviceLists["entered"]): Promise<CardDevice[]> {
+    const rows = entered ?? (await this.lists()).entered;
+    const names = new Map(rows.map(row => [row.id, row.name && row.name.length > 0 ? row.name : row.ip]));
     const discovered = rememberedDevices(await this.stores.read());
     return unionDevices(parseDevices(rows), discovered).map(device => ({
       id: device.id,
@@ -245,8 +216,8 @@ export class YamahaDeviceManagement extends DeviceManagement<AdapterInstance & D
       this.adapter.getForeignStateAsync(`${this.adapter.namespace}.${card.id}.info.model`),
       this.adapter.getForeignObjectAsync(`${this.adapter.namespace}.${card.id}`),
     ]);
-    // The card title follows the device object's name, not the table entry: the row carries
-    // the stored id (3.0.0), a migrated row the receiver's ip — the object carries the
+    // The card title follows the device object's name, not the entry: an entered device carries
+    // its id as its name, the 0.5.4 receiver its address — the object carries the
     // readable name the adapter learned from the device or the user typed.
     const label = typeof node?.common?.name === "string" ? node.common.name : undefined;
     // The percent answer comes from the object read above — no extra round-trip for the badge.
@@ -280,8 +251,8 @@ export class YamahaDeviceManagement extends DeviceManagement<AdapterInstance & D
       description: tName("dmDelete"),
       // The UI asks BEFORE the handler runs (dm-utils `confirmation`): no message round-trip,
       // and the text names what goes with the device. `showConfirmation` inside the handler
-      // used to leave the reply hanging when the manual branch's table write restarted the
-      // instance — the progress bar span until the admin gave up.
+      // used to leave the reply hanging when the table write of a version before 3.5.0 restarted
+      // the instance — the progress bar span until the admin gave up.
       confirmation: tName("dmDeleteConfirm", card.name),
       handler: async (id: string, ctx?: ActionContext): Promise<{ delete: string } | { refresh: "devices" }> =>
         this.runAction<{ delete: string } | { refresh: "devices" }>("delete", id, ctx, () => this.deleteDevice(id), {
@@ -420,10 +391,10 @@ export class YamahaDeviceManagement extends DeviceManagement<AdapterInstance & D
   }
 
   /**
-   * Manual add: show the name+IP form, ask the device who it is, then append it to
-   * `native.devices` (which restarts the adapter).
+   * Manual add: show the name+IP form, ask the device who it is, then write it into its device
+   * object (`native.entered`) — the adapter starts it at once, nothing restarts.
    *
-   * The id is decided HERE and stored in the row (3.0.0): model and the last four characters of the
+   * The id is decided HERE and is the object's id (3.0.0): model and the last four characters of the
    * serial (`wx-030-2b3c`) when the device answers MusicCast or XML, the model alone when it tells
    * no serial, otherwise the typed name ("Küche" → `kueche`) or the address. A device that is off
    * or speaks YNCA only moves once, at the first contact that tells its model and serial
@@ -434,8 +405,8 @@ export class YamahaDeviceManagement extends DeviceManagement<AdapterInstance & D
    * @returns a directive to reload the manager
    */
   private async addDevice(context: ActionContext): Promise<{ refresh: boolean }> {
-    const manual = await this.readManual();
-    const data = await context.showForm(buildDeviceForm(takenAddresses(await this.cards())), {
+    const manual = (await this.lists()).entered;
+    const data = await context.showForm(buildDeviceForm(takenAddresses(await this.cards(manual))), {
       title: tName("dmAdd"),
     });
     if (data && typeof data.ip === "string" && data.ip.trim()) {
@@ -454,23 +425,21 @@ export class YamahaDeviceManagement extends DeviceManagement<AdapterInstance & D
         await context.showMessage(tName("duplicateDevice"));
         return { refresh: true };
       }
-      const taken = new Set([...manual.map(entry => rowDeviceId(entry)), ...found.map(record => record.id)]);
+      const taken = new Set([...manual.map(entry => entry.id), ...found.map(record => record.id)]);
       const id = deviceIdFor({ model: report.model, identity: report.identity, name, ip }, taken);
-      // The row carries the id as its name too: a return to 2.x derives the id from the name, and
-      // then finds the tree where it is (and a typed row never reads as a migrated one).
+      // The entry carries the id as its name: a typed device never reads as the 0.5.4 receiver (`parseDevices`).
       const row: DeviceRow = { id, name: id, ip };
       const clash = findClash(manual, row, -1, new Set(found.map(record => record.id)));
       if (clash) {
         await context.showMessage(clash);
         return { refresh: true };
       }
-      manual.push(row);
       // Adding a device by hand undoes an earlier delete of the same device — otherwise the
       // exclusion would silently outlive the decision that created it. By its id, and by the id
       // 2.x gave the same name: a device deleted before 3.0.0 is on the list under that one. The
       // same for the exclusion entries — by id, by address and by identity: the entry of a
       // deleted manual device carries the address the user is typing again right now. A list that
-      // cannot be read is left as it is; the typed row runs whatever the lists say.
+      // cannot be read is left as it is; the typed device runs whatever the lists say.
       const lifted = new Set([id, ...(name !== "" ? [sanitizeId(name)] : [])]);
       await this.stores.update(now => ({
         ignored: now.ignored.filter(entry => !lifted.has(entry)),
@@ -488,7 +457,9 @@ export class YamahaDeviceManagement extends DeviceManagement<AdapterInstance & D
           native: { label: typedName, labelRank: LABEL_RANK.user },
         });
       }
-      this.scheduleTableWrite(manual, `after adding "${id}"`);
+      // Last: the entry puts the device on the list — the percent answer and the name stand by then.
+      await this.writeDevice(id, { native: { entered: { name: id, ip } } });
+      this.listChanged([id]);
     }
     return { refresh: true };
   }
@@ -543,14 +514,14 @@ export class YamahaDeviceManagement extends DeviceManagement<AdapterInstance & D
    *
    * Two rules make this safe, and both were learned from what the adapter does elsewhere:
    *
-   * 1. **The object id never changes.** It is stored in the row (since 3.0.0), and a changed
+   * 1. **The object id never changes.** It is the device object's id (since 3.0.0), and a changed
    *    id would leave the whole object tree behind for `cleanupStaleObjects` to delete —
-   *    history and VIS bindings with it. The row therefore carries the id as its name, and what
-   *    the user typed becomes the DISPLAY name at the device object, where `nextDeviceLabel`
-   *    already defends a user's own name against every name the device reports.
-   * 2. **A discovered device whose address changes MOVES into the table.** The user gave the
-   *    receiver a fixed address and entered it; that is what a manual device is. Copying it
-   *    instead would lose the edit at the next search — `mergeDiscovered` carries the found
+   *    history and VIS bindings with it. What the user typed becomes the DISPLAY name at the device
+   *    object, where `nextDeviceLabel` already defends a user's own name against every name the
+   *    device reports.
+   * 2. **A discovered device whose address changes becomes an ENTERED one.** The user gave the
+   *    receiver a fixed address and entered it; that is what a manual device is. Its found entry
+   *    goes: kept, the edit would be lost at the next search — `mergeDiscovered` carries the found
    *    address onto a known id.
    *
    * @param cardId the card id (= the object-tree device id)
@@ -558,13 +529,14 @@ export class YamahaDeviceManagement extends DeviceManagement<AdapterInstance & D
    * @returns a directive to reload the list
    */
   private async editDevice(cardId: string, context: ActionContext): Promise<{ refresh: "devices" }> {
-    const cards = await this.cards();
+    const manual = (await this.lists()).entered;
+    const cards = await this.cards(manual);
     const card = cards.find(entry => entry.id === cardId);
     if (!card) {
       return { refresh: "devices" };
     }
     // Prefill what the CARD shows, by the same rule loadDevices titles it: the device object's
-    // name when it carries one, otherwise the table entry.
+    // name when it carries one, otherwise the entry.
     const node = await this.adapter.getForeignObjectAsync(`${this.adapter.namespace}.${cardId}`);
     const shownName =
       typeof node?.common?.name === "string" && node.common.name !== cardId ? node.common.name : card.name;
@@ -579,31 +551,30 @@ export class YamahaDeviceManagement extends DeviceManagement<AdapterInstance & D
     }
     const ip = data.ip.trim();
     const name = typeof data.name === "string" ? data.name.trim() : "";
-    const manual = await this.readManual();
-    const index = manual.findIndex(entry => rowDeviceId(entry) === cardId);
-    // The row keeps the card's id — stored, and as its name for a return to 2.x.
+    const index = manual.findIndex(entry => entry.id === cardId);
     const row: DeviceRow = { id: cardId, name: cardId, ip };
     const clash = findClash(manual, row, index);
     if (clash) {
       await context.showMessage(clash);
       return { refresh: "devices" };
     }
-    let tableChanged = false;
+    let listChanged = false;
     if (index >= 0) {
-      // Only a new address changes the table. Name and percent switch live at the device object, and every write of
-      // the table restarts the instance — all devices reconnected and YNCA swept again for a display name (review
-      // 2026-10-05, A10). A row the 0.5.4 migration wrote keeps its address as its NAME — the mark that makes it
-      // follow the receiver (`parseDevices`); written as `{ id, name: id }` it turned into a typed row, stopped
+      // Only a new address changes the entry. The 0.5.4 receiver keeps its address as its NAME — the mark that makes it
+      // follow the receiver (`parseDevices`); written as `{ name: id }` it turned into a typed device, stopped
       // following, and under "Automatic" switched the network search off. Only its `ip` moves, as the adapter's own
-      // address update does (`updateTableAddress`).
+      // address update does (`updateEnteredAddress`).
       if (ip !== manual[index].ip) {
-        manual[index] = isDottedQuad(manual[index].name ?? "") ? { ...manual[index], ip } : row;
-        tableChanged = true;
+        const name = manual[index].name;
+        await this.writeDevice(cardId, {
+          native: { entered: { name: name !== undefined && isDottedQuad(name) ? name : cardId, ip } },
+        });
+        listChanged = true;
       }
     } else if (ip !== card.ip) {
+      await this.writeDevice(cardId, { native: { entered: { name: cardId, ip } } });
       await this.stores.update(now => ({ discovered: now.discovered.filter(entry => entry.id !== cardId) }));
-      manual.push(row);
-      tableChanged = true;
+      listChanged = true;
     }
     if (name !== shownName) {
       // The marker rides along with the name, at the rank only this dialog writes: it tells the
@@ -618,8 +589,8 @@ export class YamahaDeviceManagement extends DeviceManagement<AdapterInstance & D
     if ((data.volumeAsPercent === true) !== percent) {
       await this.applyVolumePercent(cardId, data.volumeAsPercent === true);
     }
-    if (tableChanged) {
-      this.scheduleTableWrite(manual, `after editing "${cardId}"`);
+    if (listChanged) {
+      this.listChanged();
     }
     return { refresh: "devices" };
   }
@@ -632,37 +603,32 @@ export class YamahaDeviceManagement extends DeviceManagement<AdapterInstance & D
    *    back: `excluded.json`, with address and identity. The plain id list (`ignored.json`) is no
    *    longer appended to — only read, and pruned when a device is admitted again; an id this version writes there never matched on a rollback, 2.x derives its ids
    *    from the name (audit 2026-09-29, A31).
-   * 2. A discovered record leaves the store; the running adapter stops the device and deletes
-   *    its tree (`removeDevice`) — for a manual card too, so nothing waits for the restart.
-   * 3. The reply `{ delete }` leaves BEFORE the table write: writing the instance's `native`
-   *    restarts the adapter, and a handler that awaits it never answers. The write is scheduled
-   *    right behind the return, on the adapter's own timer.
+   * 2. The running adapter stops the device and deletes its tree (`removeDevice`) — the device
+   *    object with it, and so its place in the list (`native.entered`/`native.found`).
+   * 3. The adapter follows the list behind the answer (`deviceListChanged`): with the last typed
+   *    device gone, "Automatic" searches the network again.
    *
    * @param cardId the card id (= the object-tree device id)
    * @returns the id the list removes
    */
   private async deleteDevice(cardId: string): Promise<{ delete: string }> {
-    const manual = await this.readManual();
-    const index = manual.findIndex(r => rowDeviceId(r) === cardId);
+    const entered = (await this.lists()).entered.find(row => row.id === cardId);
     // Who the device is: the identity the transports learned (`native.identity`), the one in its capability profile, and
     // the one the search read — with it the exclusion survives a rename and a new address; without it the address has
     // to do (review 2026-10-05, A11).
     const node = await this.adapter.getForeignObjectAsync(`${this.adapter.namespace}.${cardId}`);
-    let listed = index >= 0;
-    // The exclusion and the record's removal are ONE step on the stores, the exclusion written first — a search
-    // running right now reads it (review 2026-10-05, A31).
+    let listed = entered !== undefined;
+    // The exclusion is one step on the stores, before the tree goes — a search running right now reads it (review
+    // 2026-10-05, A31).
     const writes = await this.stores.update(now => {
       const record = now.discovered.find(device => device.id === cardId);
-      if (index < 0 && !record) {
+      if (!entered && !record) {
         return undefined;
       }
       listed = true;
-      const ip = index >= 0 ? manual[index].ip : record!.ip;
+      const ip = entered ? entered.ip : record!.ip;
       const identity = identityOfDeviceObject(node?.native as Record<string, unknown> | undefined, record?.identity);
-      return {
-        excluded: [...now.excluded, { id: cardId, ip, ...(identity ? { identity } : {}) }],
-        ...(record ? { discovered: now.discovered.filter(device => device.id !== cardId) } : {}),
-      };
+      return { excluded: [...now.excluded, { id: cardId, ip, ...(identity ? { identity } : {}) }] };
     });
     if (!listed) {
       return { delete: cardId };
@@ -676,18 +642,12 @@ export class YamahaDeviceManagement extends DeviceManagement<AdapterInstance & D
           : "the exclusion list excluded.json could not be written";
       throw new Error(`${reason} — ${cardId} was not deleted, the next search would bring it back`);
     }
-    await this.adapter.removeDevice(cardId);
-    if (index >= 0) {
-      manual.splice(index, 1);
-      this.adapter.setTimeout(() => {
-        this.writeManual(manual).catch((e: unknown) =>
-          // The tree is gone and the id is excluded, but the row still stands: the next start
-          // would run the device from the table again, with a fresh tree — say so, loudly.
-          this.adapter.log.error(
-            `could not update the device table after deleting "${cardId}" (${errText(e)}) — the device is still listed in the table, delete it once more`,
-          ),
-        );
-      }, 0);
+    const gone = await this.adapter.removeDevice(cardId);
+    this.listChanged();
+    // The device object stood: its place in the list with it, and the next start would run it again — said, not hidden
+    // behind a card that vanishes (Y-13).
+    if (gone === false) {
+      throw new Error(`the objects of ${cardId} could not be deleted — it stays in the list, delete it once more`);
     }
     return { delete: cardId };
   }

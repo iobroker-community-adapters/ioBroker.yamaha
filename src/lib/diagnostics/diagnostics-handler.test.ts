@@ -252,7 +252,7 @@ describe("YamahaReportSource", () => {
   });
 
   // Fleet standard „Inventar-Abzug“ point 4 (krobi 2026-11-10 14:34): the profile lives in a file of the instance data
-  // directory since 3.4.0 — the report shows it where it always stood, beside what the device object remembers.
+  // directory since 3.5.0 — the report shows it where it always stood, beside what the device object remembers.
   it("shows the device's entry of the profile file in the report, beside the device object's native part", async () => {
     const profile = JSON.stringify({ schema: 7, memory: { yxcIdentity: "RX-V6A|1.81" } });
     const host = makeHost({

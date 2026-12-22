@@ -5,6 +5,7 @@ const net = vi.hoisted(() => ({
   status: 200,
   body: "",
   gets: 0,
+  sent: 0,
   sockets: [] as Array<{ handlers: Record<string, (...a: unknown[]) => void>; closed: boolean }>,
 }));
 vi.mock("node:http", () => ({
@@ -40,7 +41,9 @@ vi.mock("node:dgram", () => ({
       },
       bind: (_port: number, _addr: string | undefined, cb: () => void) => cb(),
       setMulticastInterface: () => undefined,
-      send: () => undefined,
+      send: () => {
+        net.sent++;
+      },
       close: () => {
         socket.closed = true;
       },
@@ -50,7 +53,9 @@ vi.mock("node:dgram", () => ({
   },
 }));
 
-import { NetworkSearch, type NetworkSearchDeps } from "./network-search";
+import { NetworkSearch, SSDP_COUNTERPART, SSDP_SENDS, type NetworkSearchDeps } from "./network-search";
+import { API_COUNTERPARTS } from "./api-limits";
+import { HostHold, windowsOf } from "./host-hold";
 import { probeDescription } from "./discovery";
 import { HttpStatusError } from "./util";
 
@@ -146,5 +151,40 @@ describe("NetworkSearch.search — the M-SEARCH", () => {
     [...searches][0]();
     await expect(pending).resolves.toEqual([]);
     expect(searches.size).toBe(0);
+  });
+});
+
+// Round 171 (krobi 2026-11-07 15:44, every limit of every kind kept): three sends per interface fit the declared window
+// only up to four interfaces, and the search leaves every one.
+describe("NetworkSearch.search — the declared window of the M-SEARCH", () => {
+  test("every M-SEARCH passes the window api-limits.json declares for the search", () => {
+    const declared = API_COUNTERPARTS.find(c => c.name === SSDP_COUNTERPART);
+    expect(declared?.limits.length).toBeGreaterThan(0);
+    expect(windowsOf(SSDP_COUNTERPART)).toEqual(declared?.limits);
+    expect(SSDP_SENDS).toBeInstanceOf(HostHold);
+  });
+
+  test("while the window has room, a search sends its three M-SEARCH", async () => {
+    const { network, timers } = search();
+    const before = net.sent;
+    const pending = network.search("upnp:rootdevice", 5000);
+    timers.slice(0, 3).forEach(send => send());
+    timers.at(-1)!();
+    await pending;
+    expect(net.sent - before).toBe(3);
+  });
+
+  // last in this file: the places it takes stay for a window
+  test("an M-SEARCH the window has no room for stays unsent", async () => {
+    while (SSDP_SENDS.tryTake("239.255.255.250")) {
+      // fill the window up to its declared maximum
+    }
+    const { network, timers } = search();
+    const before = net.sent;
+    const pending = network.search("upnp:rootdevice", 5000);
+    timers.slice(0, 3).forEach(send => send());
+    timers.at(-1)!();
+    await pending;
+    expect(net.sent - before).toBe(0);
   });
 });

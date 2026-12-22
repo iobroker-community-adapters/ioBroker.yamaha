@@ -1,4 +1,4 @@
-import { defaultFactory, YncaClient } from "./ynca/ynca-client";
+import { defaultFactory, heldFactory, YncaClient } from "./ynca/ynca-client";
 import { YncaDeviceController } from "./device-controller";
 import { YxcDeviceController } from "./yxc/device-controller";
 import { defaultSend, YamahaYxcClient } from "./yxc/http-client";
@@ -353,11 +353,12 @@ export function attemptDevice(
   const buildYnca = (): ConnectableTransport => {
     const ynca = new TransportConnectionAdapter("ynca", device.id, setStateAck);
     const gate = gateFor("ynca");
+    // Every connection through the receiver's declared connection windows (round 171).
     const client = new YncaClient(
       device.ip,
       timers,
       gate,
-      deps.recorder ? recordedYncaFactory(defaultFactory, deps.recorder) : undefined,
+      heldFactory(deps.recorder ? recordedYncaFactory(defaultFactory, deps.recorder) : defaultFactory),
     );
     ynca.readWith(() => captureYnca(client));
     ynca.bind(
