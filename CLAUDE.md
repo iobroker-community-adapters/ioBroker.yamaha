@@ -638,7 +638,7 @@ krobi's decisions for this adapter. The register with his verbatim words lives i
 - **Y-08** Back is sent as Back. If a device cannot do it, the adapter does not switch to another key on its own; the cursor keys are there for the user.
 - **Y-09** The device id is always the model plus the last four characters of the serial number, set once and never derived again; only in the exceptional case does the -2, -3 fallback apply.
 - **Y-10** The old adapters (musiccast) are neither a yardstick nor a priority; existing users of this adapter are carried along on upgrades.
-- **Y-11** No adapter uninstalls another one; that musiccast must be removed before the update is stated in the documentation. The one exception: the diagnostics report reads the musiccast adapter (installed, instances, enabled, alive) and writes nothing.
+- **Y-11** No adapter uninstalls another one; that musiccast must be removed before the update is stated in the documentation. The one exception of its own: the diagnostics report reads the musiccast adapter (installed, instances, enabled, alive) and writes nothing. Whether an instance entered at a datapoint records values and runs, yamaha looks up before it deletes the datapoint, as the fleet standard of the two deletion options sets it for every adapter.
 - **Y-13** Before a device is deleted the admin asks for confirmation and says that its datapoints go with it; afterwards it is gone for good, and one log line names the device and the number of deleted datapoints.
 - **Y-14** All three protocols (YNCA, MusicCast, XML) are fully supported, always; none of them is optional.
 - **Y-15** Every device command passes one central command gate, one per device and protocol.
