@@ -73,6 +73,13 @@ export interface YxcPushReceiverDeps {
   cancel(handle: ioBroker.Timeout | undefined): void;
   /** Resolve a hostname registration to its IPv4 address (default: DNS; injectable for tests). */
   resolve?(host: string): Promise<string | undefined>;
+  /**
+   * The socket is bound (after every bind, also a rebind).
+   *
+   * @param port the bound UDP port
+   * @param bind the bound address, undefined for every address
+   */
+  onListening?(port: number, bind: string | undefined): void;
 }
 
 /**
@@ -184,6 +191,7 @@ export class YxcPushReceiver {
         this.deps.log.info(`YXC push port :${YXC_PUSH_PORT} became available — MusicCast devices are pushed again`);
       }
       this.deps.log.debug(`YXC push receiver listening on :${YXC_PUSH_PORT}`);
+      this.deps.onListening?.(YXC_PUSH_PORT, sourceAddress());
     });
     socket.bind(YXC_PUSH_PORT);
   }

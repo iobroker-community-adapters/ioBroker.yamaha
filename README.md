@@ -91,7 +91,11 @@ an issue, attach the diagnostics report from the **Expert** tab of the instance 
 - (krobipd) Changed: The YNCA control port datapoint is removed
 - (krobipd) Changed: The admin's port check now sees the network interface chosen in the settings; the instance restarts once after the update
 - (krobipd) Changed: Requires admin 8.3.5 or newer
-- (copilot) Changed: Requires Node.js 22.19.0 or newer
+
+### 3.4.0 (2026-12-05)
+
+- (@GermanBluefox) The UDP push port 41100 is reported to js-controller 8 as UDP port, which warns when a port is used twice. Before, js-controller 8 listed it as TCP port
+- (copilot) Adapter requires node.js >= 22.19.0 now
 
 ### 3.3.0 (2026-10-14)
 
@@ -136,10 +140,6 @@ an issue, attach the diagnostics report from the **Expert** tab of the instance 
 ### 3.1.2 (2026-09-30)
 
 - (krobipd) Fixed: The sleep timer lists the receiver's own values again (Off, 30 min …) instead of MusicCast's minutes, so a picked value is one the receiver accepts
-
-### 3.1.1 (2026-09-30)
-
-- (krobipd) Fixed: A receiver that replaces another at the same address is asked again whether zones 2 and 3 have an on-screen remote, instead of inheriting the old answer
 
 [Older changelogs can be found there](CHANGELOG_OLD.md)
 

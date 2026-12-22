@@ -1,4 +1,7 @@
 # Older changes
+## 3.1.1 (2026-09-30)
+
+- (krobipd) Fixed: A receiver that replaces another at the same address is asked again whether zones 2 and 3 have an on-screen remote, instead of inheriting the old answer
 
 ## 3.1.0 (2026-09-30)
 
