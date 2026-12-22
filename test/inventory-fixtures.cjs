@@ -360,16 +360,18 @@ function listen(server) {
   });
 }
 
-/** A typed row of the device table: a room name, no stored id, an address no fixture answers on (round 105). */
+/**
+ * A typed row of the device table: a room name, no stored id, an address no fixture answers on (round 105). Only the
+ * suite that judges its report adds it — elsewhere a device that never answers would keep `info.devicesAllOnline` false.
+ */
 const TYPED_ROW = { name: "Kueche", ip: "10.10.0.99" };
 
 /**
  * Start every fixture device and report how the adapter process must be routed to them.
  *
- * @returns {Promise<{devices: {id: string, name: string, ip: string, transports: string[]}[], legacyDevices: {ip: string}[], typedRow: {name: string, ip: string}, routes: Record<string, {http: number, ynca: number|null}>, power: (on: boolean) => void, stop: () => Promise<void>}>}
- *   the device list for the adapter's configuration — as 3.0.0 writes it (the id stored), and as
- *   2.x held it (the address only, the id derived from it) — the hook's routing table, a power switch for the YNCA
- *   receivers, and a stopper
+ * @returns {Promise<{devices: {id: string, name: string, ip: string, transports: string[]}[], routes: Record<string, {http: number, ynca: number|null}>, power: (on: boolean) => void, stop: () => Promise<void>}>}
+ *   the device list (the id stored beside the address), the hook's routing table, a power switch for the YNCA receivers,
+ *   and a stopper
  */
 async function startFixtureDevices() {
   const fixtures = loadFixtures();
@@ -413,10 +415,6 @@ async function startFixtureDevices() {
       ip: f.ip,
       transports: ["ynca", "yxc", "xml"].filter(protocol => f[protocol]),
     })),
-    legacyDevices: fixtures.map(f => ({ ip: f.ip })),
-    // The typed row is added by the suite that judges it (diagnostics report) — elsewhere a device that never answers
-    // would keep `info.devicesAllOnline` false and its id unfinished, which those suites rightly do not expect.
-    typedRow: { ...TYPED_ROW },
     routes,
     /**
      * Switch every YNCA receiver on, or back to the state its capture shows.
@@ -446,4 +444,5 @@ module.exports = {
   declaredListsOf,
   declaredVolumeRangesOf,
   DROP_DEVICE_SWITCH,
+  TYPED_ROW,
 };

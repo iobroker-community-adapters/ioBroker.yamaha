@@ -510,6 +510,10 @@ Was „alle Adressen“ heißt und ob der Rechner eine Adresse trägt, steht im 
 für die Clients). Eine Adresse, die der Rechner nicht trägt, fällt auf alle Adressen zurück, mit genau einer `warn`-Zeile.
 Bewacht von den Inventar-Suiten `chosen network address` / `missing network address`.
 
+**Abgelehnte Einstellung:** nur `discovery` mit einem Wert, den die Auswahl nicht anbietet (`lib/discovery-mode.ts`,
+`SettingsError` als erstes in `onReady`, Exit-Code 11). Ein fehlender oder geleerter Schlüssel ist `auto`; ein unbrauchbares
+`xmlPollInterval` fällt auf 60 s, eine fremde Adresse auf alle zurück — beides hält die Instanz nie an.
+
 ## Erreichbarkeit + Anspruch: zwei Regeln, die v1.5.0 eingezogen hat
 
 **1) Kein Anspruch ohne Nachweis (#613):** ein Transport beansprucht `player.browse.*` erst, wenn eine Probe es
@@ -705,6 +709,10 @@ Mitschnitten, destilliert nach `test/fixtures/inventory/` — die XML-Hälfte is
 Konfiguration bereinigt (Eingangsnamen auf Werkseinstellung, System-ID genullt), sie gehört nicht
 in ein öffentliches Repo.
 
+- **Zwei Dateien seit Werkbank-Runde 203:** `test/inventory-core.js` ist der Flotten-Master (byte-gleich, alle Vorlagen-Suiten),
+  `test/inventory.js` trägt nur die Stellen dieses Adapters und seine eigenen Suiten in `suites(suite)`. Ein eigener Test
+  steht nie in einer Vorlagen-Suite. Der Stand des Vorgängers kommt aus `previousNative()` (Gerätetabelle in den
+  Einstellungen, 3.4.0).
 - **Der Adapter bekommt KEINE Test-Naht.** `XmlClient`/`YamahaYxcClient` nehmen zwar einen
   einspeisbaren Transport, aber `attempt-device.ts` baut sie mit den Vorgaben, und von der
   Konfiguration führt kein Weg dorthin. Statt einen zu legen, biegt `test/inventory-hook.cjs` die
@@ -719,17 +727,13 @@ in ein öffentliches Repo.
   Geräteaufruf erkennt, geht UNVERÄNDERT durch — der Adapter spricht über dieselben APIs mit der
   Zustands-/Objektdatenbank, und ein „normalisierendes" Argument dort beendet die Instanz vor dem
   ersten Gerätekontakt.
-- **Der Lautstärke-Schalter wird in BEIDEN Stellungen inventarisiert** (seit 2.8.0): der Lauf fährt
-  die acht Fixtures ein zweites Mal mit `volumeAsPercent: true` am INSTANZ-Objekt — seit 2.9.0 ist das
-  der Umstiegs-Weg, den ein Gerät ohne eigene Antwort einmal erbt, und der Lauf sichert seit demselben
-  Release ausdrücklich, dass jedes Gerät ihn als EIGENE Antwort festgeschrieben hat. Er sichert, dass JEDER
-  `volume`-Datenpunkt jedes Geräts und jeder Zone dann 0…100 %, Schritt 0,5, Rolle `level.volume` und
-  die Prozent-Erklärung trägt — und dass die Prozent-Stellung GENAU dieselben Datenpunkte baut wie die
-  Vorgabe-Stellung. Ohne den zweiten Vergleich ginge die erste Zusicherung leer durch, sobald eine
-  Geräteklasse in der Prozent-Stellung gar kein `volume` mehr bauen würde. In der Vorgabe-Stellung
-  sichert derselbe Lauf: kein Gerät trägt zwei Lautstärke-SKALEN über seine Zonen (Einheit + Schritt;
-  die GRENZEN dürfen je Zone abweichen, der RX-V6A meldet main 0…97 und Zone 2 0…90,5), jede Grenze
-  ist die DEKLARIERTE der Zone, und die drei mit 2.8.0 entfernten Ids stehen nirgends mehr im Baum.
+- **Der Lautstärke-Schalter wird in BEIDEN Stellungen geprüft** (seit 2.8.0): die eigene Suite „volume as percent“ startet
+  alle Fixtures mit `volumeAsPercent: true` am INSTANZ-Objekt — der Umstiegs-Weg, den ein Gerät ohne eigene Antwort
+  einmal erbt (2.9.0) — und sichert, dass jedes Gerät ihn als EIGENE Antwort festgeschrieben hat, dass JEDER
+  `volume`-Datenpunkt jeder Zone 0…100 %, Schritt 0,5, Rolle `level.volume` und die Prozent-Erklärung trägt und dass GENAU
+  dieselben Datenpunkte entstehen wie in der Vorgabe-Stellung (sonst ginge die erste Zusicherung leer durch). Am
+  Vorgabe-Baum (`test/objects.inventory.json`) sichert sie: eine Skala je Gerät, jede Grenze ist die DEKLARIERTE der Zone
+  (der RX-V6A meldet main 0…97 und Zone 2 0…90,5), und die mit 2.8.0 entfernten Ids fehlen.
 - **Gewartet wird auf einen BAUM, nicht auf eine Zahl.** Der Gerätekopf (`info.*`) existiert lange
   vor der ersten Transportantwort, also sieht ein Baum aus lauter Köpfen „stabil" aus und das
   Inventar käme leer heraus. Erst wenn jedes Gerät mehr als seine Kopfobjekte trägt, wird auf Ruhe

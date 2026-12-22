@@ -24,6 +24,7 @@ vi.mock("@iobroker/adapter-core", () => {
       { silly: vi.fn(), debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
       { set: () => true },
     );
+    public name = "yamaha";
     public namespace = "yamaha.0";
     public version = "0.0.0-test";
     public adapterDir = "/tmp/yamaha";
@@ -135,6 +136,8 @@ vi.mock("@iobroker/adapter-core", () => {
     );
     /** js-controller's end of the process — recorded, the process goes on in the test. */
     public terminate = vi.fn();
+    /** A notification in the admin. */
+    public registerNotification = vi.fn(() => Promise.resolve());
     /** Deletes ONE object by its full id. */
     public delForeignObjectAsync = vi.fn((id: string) => {
       const prefix = `${this.namespace}.`;
@@ -1174,6 +1177,22 @@ describe("Yamaha onReady — configured devices", () => {
       "objects db down",
       6,
     );
+  });
+
+  it("ends the start with a notification on a search mode no setting offers, before it reads or searches anything", async () => {
+    const ctx = setup({ discovery: "sometimes" });
+    const i = ctx.i as unknown as Record<
+      "getAdapterObjectsAsync" | "registerNotification" | "terminate",
+      ReturnType<typeof vi.fn>
+    >;
+    await ctx.i.onReady();
+    const text =
+      'The network search is set to "sometimes", which is no search mode - choose one under "Search the network for devices" in the adapter settings';
+    expect(ctx.i.log.error).toHaveBeenCalledWith(`Settings: ${text}`);
+    expect(i.registerNotification).toHaveBeenCalledWith("yamaha", "userActionRequired", text);
+    expect(i.terminate).toHaveBeenCalledWith(text, 11);
+    expect(ctx.handles).toEqual([]);
+    expect(ctx.i.states.get("info.devicesTotal")).toBeUndefined();
   });
 
   it("refreshes the header and instance objects, so an upgraded instance gets the new names too", async () => {

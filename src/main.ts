@@ -50,6 +50,7 @@ import { migrateNativeKeys, type NativeKeyMigration } from "./lib/native-key-mig
 import { tName } from "./lib/i18n";
 import { withValueLabels } from "./lib/catalog/state-labels";
 import { discoverYamaha, probeDescription, type DiscoveredDevice } from "./lib/discovery";
+import { discoveryModeOf } from "./lib/discovery-mode";
 import { SsdpListener, type SsdpNotify } from "./lib/ssdp-listener";
 import { isExcluded, readDiscovered } from "./lib/discovered-store";
 import { discoveredStoreDeps } from "./lib/discovered-store-deps";
@@ -682,6 +683,8 @@ class Yamaha extends utils.Adapter {
       // The admin's diagnostics card gets its answers.
       this.on("message", obj => void this.onMessage(obj));
       this.log.info('starting — a "ready" message will follow for each device');
+      // A search mode no setting offers ends the start before anything is written, moved or searched.
+      discoveryModeOf(this.config.discovery);
       // The address picked in the settings is the only one this start listens, sends and connects on (round 87); one this
       // host does not carry falls back to every address, said once. On the first start after the move from
       // `networkInterface` the choice still sits under the old key — that start ends at the settings write below, before
@@ -1200,7 +1203,7 @@ class Yamaha extends utils.Adapter {
    * @returns whether the network search runs
    */
   private searchesTheNetwork(configured: readonly DeviceRecord[]): boolean {
-    const mode = this.config.discovery ?? "auto";
+    const mode = discoveryModeOf(this.config.discovery);
     return mode === "always" || (mode === "auto" && configured.every(device => device.source === "migrated"));
   }
 
@@ -1257,7 +1260,7 @@ class Yamaha extends utils.Adapter {
     // a problem. With "Automatic" the SETTING stopped the search the moment the first device
     // was typed in — the user did not choose that, and without this line nothing tells them
     // why half their receivers went quiet.
-    if ((this.config.discovery ?? "auto") === "never") {
+    if (discoveryModeOf(this.config.discovery) === "never") {
       this.log.info(
         `${idle.length} remembered device(s) stay idle — the network search is off (${names}); their objects are kept, use the delete button on a card to remove one`,
       );

@@ -179,6 +179,9 @@
       "group_advanced",
       "group_clock"
     ],
+    "invalidSettings": {
+      "discovery": "sometimes"
+    },
     "rename": true,
     "rejectLogin": {
       "none": "the receivers take no login - YNCA, MusicCast and XML are open on the local network, the adapter keeps no credentials"

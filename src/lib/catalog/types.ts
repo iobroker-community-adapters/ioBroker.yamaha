@@ -235,7 +235,7 @@ export function parentChannels(id: string, seen: Set<string>): ObjectDef[] {
  *
  * @param common the catalog common (`nameKey`, optional `descKey`, the rest as is)
  * @param common.nameKey the name key
- * @param common.descKey the explanation key, absent for a self-explaining datapoint
+ * @param common.descKey the explanation key, absent where lib/catalog/explanation.ts supplies the text
  * @returns the object common
  */
 export function keyedCommon<C extends { nameKey: I18nKey; descKey?: I18nKey }>({
