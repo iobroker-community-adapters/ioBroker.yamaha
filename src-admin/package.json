@@ -24,7 +24,7 @@
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "typescript": "~6.0.3",
-    "vite": "^8.3.5",
+    "vite": "^8.4.5",
     "vitest": "^5.0.5"
   },
   "overrides": {
@@ -36,11 +36,14 @@
     "js-yaml": "^4.3.2",
     "undici": "^7.29.0",
     "zod": "^4.6.6",
-    "node-forge": ">=1.4.1",
+    "node-forge": ">=1.4.4",
     "follow-redirects": ">=1.16.2",
     "@typescript-eslint/typescript-estree": {
-      "minimatch": ">=11.0.1"
-    }
+      "minimatch": ">=11.0.8"
+    },
+    "parse5": ">=8.1.1",
+    "ws": ">=8.23.0",
+    "cross-spawn": ">=7.1.1 <8"
   },
   "browserslist": {
     "production": [

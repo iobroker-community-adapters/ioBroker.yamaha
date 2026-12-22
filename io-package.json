@@ -167,12 +167,12 @@
     "restartAdapters": [],
     "dependencies": [
       {
-        "js-controller": ">=7.2.5"
+        "js-controller": ">=8.0.2"
       }
     ],
     "globalDependencies": [
       {
-        "admin": ">=8.3.5"
+        "admin": ">=8.3.27"
       }
     ],
     "adminUI": {

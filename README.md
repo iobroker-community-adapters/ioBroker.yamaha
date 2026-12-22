@@ -53,8 +53,8 @@ For details and how to disable it, see the [Sentry plugin documentation](https:/
 ## Requirements
 
 - Node.js >= 22
-- js-controller >= 7.2.5
-- admin >= 8.3.5
+- js-controller >= 8.0.2
+- admin >= 8.3.27
 
 ## Ports
 
@@ -91,7 +91,7 @@ an issue, attach the diagnostics report from the **Expert** tab of the instance 
 - (krobipd) Changed: Text, model, firmware, tuner frequency and play time datapoints carry the standard roles; several translations are fixed
 - (krobipd) Changed: The YNCA control port datapoint is removed
 - (krobipd) Changed: The admin's port check now sees the network interface chosen in the settings; the instance restarts once after the update
-- (krobipd) Changed: Requires admin 8.3.5 or newer
+- (krobipd) Changed: Requires js-controller 8.0.2 and admin 8.3.27 or newer
 
 ### 3.4.0 (2026-12-05)
 
