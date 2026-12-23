@@ -129,6 +129,15 @@ describe("MusicCast surround decoder ids → the YNCA 2CHDECODER names (Task 17,
     );
   });
 
+  test("a receiver with Auro-3D keeps its whole list, spelled as the RX-A6A reports it over YNCA", () => {
+    expect(translateMusicCastDecoders(["toggle", "auto", "dolby_surround", "dts_neural_x", "auro_3d"])).toEqual({
+      Auto: "Auto",
+      "Dolby Surround": "Dolby Surround",
+      "DTS Neural:X": "DTS Neural:X",
+      "AURO-3D": "AURO-3D",
+    });
+  });
+
   test("an unknown id refuses the whole list, and the coordinator hook serves the decoder key", () => {
     expect(translateMusicCastDecoders(["auto", "something_new"])).toBeUndefined();
     expect(translateDeclaredStates("sound.surroundDecoder", { auto: "auto", dts_neural_x: "dts_neural_x" })).toEqual({

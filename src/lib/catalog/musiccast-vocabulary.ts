@@ -139,8 +139,9 @@ export const MUSICCAST_PROGRAM_NAMES: Readonly<Record<string, string>> = {
 const NOT_A_PROGRAM: ReadonlySet<string> = new Set(["straight"]);
 
 /**
- * MusicCast `surr_decoder_type_list` ids → the YNCA `2CHDECODER` spelling. The ten ids are every
- * one the 26 bundled getFeatures captures declare (2026-09-09); the spellings are the official
+ * MusicCast `surr_decoder_type_list` ids → the YNCA `2CHDECODER` spelling. The ids are every
+ * one the 26 bundled getFeatures captures declare (2026-09-09), plus `auro_3d` from the decoder table of
+ * the MusicCast app (7.01), which an RX-A6A reports over YNCA as `AURO-3D`; the spellings are the official
  * command lists' (the nine-value core) and the receivers' own answers (`Auto`, `Dolby Surround`,
  * `DTS Neural:X` — ynca-python's TwoChDecoder enum, the protocol reference). `toggle` is a
  * command, not a decoder, and is skipped like `straight` among the programs.
@@ -155,6 +156,7 @@ export const MUSICCAST_DECODER_NAMES: Readonly<Record<string, string>> = {
   dolby_pl2x_movie: "Dolby PLIIx Movie",
   dolby_pl2x_music: "Dolby PLIIx Music",
   dolby_pl2x_game: "Dolby PLIIx Game",
+  auro_3d: "AURO-3D",
 };
 
 /** MusicCast decoder ids that are no decoder over YNCA (`toggle` steps through the list). */
