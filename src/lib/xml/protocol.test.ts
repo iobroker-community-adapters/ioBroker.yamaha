@@ -491,6 +491,22 @@ describe("parseBasicStatus — the 2008 dialect (RX-V3900: Vol, Surr, Pgm)", () 
     ).toBe("classic");
   });
 
+  test("the volume decides the dialect; the program element does only where the status carries no volume", () => {
+    const status = (inner: string): string => `<Basic_Status>${inner}</Basic_Status>`;
+    const program = "<Surr><Pgm_Sel>Standard</Pgm_Sel></Surr>";
+    expect(parseBasicStatus(status(program)).dialect).toBe("legacy");
+    expect(parseBasicStatus(status(`<Volume><Mute>Off</Mute></Volume>${program}`)).dialect).toBe("classic");
+  });
+
+  test("the 2009 form carries the program as the text of Pgm_Sel, and the zone form says so", () => {
+    const flat = parseBasicStatus("<Basic_Status><Surr><Pgm_Sel> Sci-Fi </Pgm_Sel></Surr></Basic_Status>");
+    expect(flat).toMatchObject({ soundProgram: "Sci-Fi", zoneForm: { programFlat: true } });
+    const nested =
+      "<Basic_Status><Surr><Pgm_Sel><Straight>Off</Straight><Pgm>Drama</Pgm></Pgm_Sel></Surr></Basic_Status>";
+    expect(parseBasicStatus(nested).soundProgram).toBe("Drama");
+    expect(parseBasicStatus(nested).zoneForm).toBeUndefined();
+  });
+
   test("a status without a volume or program element declares no dialect", () => {
     expect(
       parseBasicStatus("<Basic_Status><Power_Control><Power>On</Power></Power_Control></Basic_Status>").dialect,

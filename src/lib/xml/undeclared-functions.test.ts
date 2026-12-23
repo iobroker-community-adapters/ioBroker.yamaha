@@ -233,6 +233,22 @@ describe("the 2008 receivers (RX-V3900, RX-Z7)", () => {
     expect(receiver.puts).toEqual([]);
   });
 
+  test("the first form the receiver answers is its form, a later one does not replace it", async () => {
+    const receiver = V3900();
+    receiver.values["Main_Zone|Tone,Bass"] = ["Tone,Bass", "4"];
+    const { objects, values } = await start(receiver);
+    expect(values.get("sound.bass")).toBe(1.5);
+    expect(objects.get("sound.bass")?.common).toMatchObject({ min: -6, step: 0.5 });
+  });
+
+  test("a poll answered without a value leaves the datapoint as it is", async () => {
+    const receiver = V3900();
+    const { values, keepalive } = await start(receiver);
+    receiver.values["Main_Zone|Pure_Direct,Mode"] = ["Pure_Direct,Mode", ""];
+    await keepalive();
+    expect(values.get("sound.pureDirect")).toBe(true);
+  });
+
   test("a change at the receiver shows with the next poll", async () => {
     const receiver = V3900();
     const { values, keepalive } = await start(receiver);
@@ -278,10 +294,10 @@ describe("the 2010 receivers (RX-V1067)", () => {
     "<Basic_Status><Power_Control><Power>On</Power><Sleep>Off</Sleep></Power_Control><Volume><Lvl><Val>-300</Val>" +
     "<Exp>1</Exp><Unit>dB</Unit></Lvl><Mute>Off</Mute></Volume><Surround><Program_Sel><Current><Straight>Off</Straight>" +
     "<Enhancer>On</Enhancer><Sound_Program>Standard</Sound_Program></Current></Program_Sel></Surround></Basic_Status>";
-  const receiverOf = (model: string): Receiver =>
+  const receiverOf = (model: string, status = STATUS): Receiver =>
     new Receiver(
       model,
-      { Main_Zone: STATUS },
+      { Main_Zone: status },
       {
         "Main_Zone|Sound_Video,Tone,Bass": ["Sound_Video,Tone,Bass", level(10)],
         "Main_Zone|Surround,Dialogue_Lift": ["Surround,Dialogue_Lift", level(2, 0, "")],
@@ -302,6 +318,15 @@ describe("the 2010 receivers (RX-V1067)", () => {
       `Main_Zone|<Surround><Dialogue_Lift>${level(4, 0, "")}</Dialogue_Lift></Surround>`,
       "System|<Party_Mode><Mode>On</Mode></Party_Mode>",
     ]);
+  });
+
+  test("what Basic_Status reports needs no request of its own", async () => {
+    const tone = `<Sound_Video><Tone><Bass>${level(-30)}</Bass><Treble>${level(0)}</Treble></Tone></Sound_Video>`;
+    const receiver = receiverOf("RX-V1067", STATUS.replace("</Basic_Status>", `${tone}</Basic_Status>`));
+    const { objects, values } = await start(receiver);
+    expect(values.get("sound.bass")).toBe(-3);
+    expect(objects.get("sound.bass")?.common.write).toBe(true);
+    expect(receiver.gets).not.toContain("Main_Zone|Sound_Video,Tone,Bass");
   });
 
   test("a model of the lower class is not asked for what it lacks", async () => {
