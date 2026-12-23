@@ -350,6 +350,7 @@ function catalogWrite(name: string, value: unknown, context: YxcWriteContext, zo
     return drop("it is read-only on MusicCast");
   }
   const declared = entry.range ? declaredZone(context, zone)?.ranges?.[entry.range] : undefined;
+  const listed = declaredZone(context, zone)?.valueLists?.[name] ?? [];
   const grid = declared && entry.scale === "halfDb" ? halfDb.range(declared) : declared;
   switch (write.kind) {
     case "volume":
@@ -367,7 +368,7 @@ function catalogWrite(name: string, value: unknown, context: YxcWriteContext, zo
         const input = entry.accept ? entry.accept(gatedValue) : gatedValue;
         return input === undefined
           ? drop(`${JSON.stringify(value)} is no value of ${name}`)
-          : send({ kind: "run", run: client => write.apply(client, input, zone) });
+          : send({ kind: "run", run: client => write.apply(client, input, zone, listed) });
       });
   }
 }

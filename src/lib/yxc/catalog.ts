@@ -2,6 +2,7 @@ import type { ObjectDef } from "../catalog/types";
 import type { I18nKey } from "../i18n";
 import type { YxcClientLike } from "./client-contract";
 import type { YxcZone } from "./capability";
+import { answeredByDevice } from "./http-client";
 import { readNumber, readSwitch, readWord, type YxcValue } from "./values";
 
 /**
@@ -13,7 +14,11 @@ import { readNumber, readSwitch, readWord, type YxcValue } from "./values";
  * - `equalizer`: the device sets the three bands in one call — the controller supplies the other two.
  */
 export type YxcAmpWrite =
-  | { kind: "set"; apply: (client: YxcClientLike, value: YxcValue, zone: string) => Promise<unknown> }
+  | {
+      kind: "set";
+      /** `listed` = the values the zone's getFeatures lists for the datapoint. */
+      apply: (client: YxcClientLike, value: YxcValue, zone: string, listed: readonly string[]) => Promise<unknown>;
+    }
   | { kind: "volume" }
   | { kind: "equalizer"; band: "low" | "mid" | "high" };
 
@@ -157,6 +162,53 @@ const numeric = (set: (client: YxcClientLike, value: number, zone: string) => Pr
 const word = (set: (client: YxcClientLike, value: string, zone: string) => Promise<unknown>): YxcAmpWrite => ({
   kind: "set",
   apply: (client, value, zone) => set(client, String(value), zone),
+});
+
+/**
+ * An Auro-3D word's setter. No source shows a device taking the word itself: Yamaha's MusicCast app only ever sends
+ * `next`. So the word goes out first, and where the device refuses it, the adapter steps with `next` until the zone
+ * reports the word — at most once round the list, which ends where it began (krobi 2026-12-23). A word the zone does
+ * not list is never stepped for.
+ *
+ * @param field the setting's field in the status block `auro_3d`
+ * @param set the client call
+ * @returns the write mapping
+ */
+const wordOrSteps = (
+  field: "listening_mode" | "auro_matic_preset",
+  set: (client: YxcClientLike, value: string, zone: string) => Promise<unknown>,
+): YxcAmpWrite => ({
+  kind: "set",
+  apply: async (client, value, zone, listed) => {
+    const wanted = String(value);
+    try {
+      return await set(client, wanted, zone);
+    } catch (refusal) {
+      if (!answeredByDevice(refusal) || !listed.includes(wanted)) {
+        throw refusal;
+      }
+      const current = async (): Promise<unknown> =>
+        ((await client.getStatus(zone)) as { auro_3d?: Record<string, unknown> } | null)?.auro_3d?.[field];
+      const start = await current();
+      let shown = start;
+      for (let step = 0; step < listed.length && shown !== wanted; step++) {
+        const before = shown;
+        await set(client, "next", zone);
+        shown = await current();
+        if (shown === before) {
+          // The status may lag behind the step: a second look before another step overshoots.
+          shown = await current();
+        }
+        if (shown === before || shown === start) {
+          break; // nothing moves, or the round is complete
+        }
+      }
+      if (shown !== wanted) {
+        throw refusal;
+      }
+      return undefined;
+    }
+  },
 });
 
 /**
@@ -673,7 +725,7 @@ export const YXC_AMP_CATALOG: YxcAmpEntry[] = [
     create: { kind: "func", func: "auro_3d_listening_mode" },
     read: { path: ["auro_3d", "listening_mode"] },
     fromStatus: readWord,
-    write: word((c, v, z) => c.setAuro3dListeningMode(v, z)),
+    write: wordOrSteps("listening_mode", (c, v, z) => c.setAuro3dListeningMode(v, z)),
     list: "auro_3d_listening_mode_list",
   },
   {
@@ -689,7 +741,7 @@ export const YXC_AMP_CATALOG: YxcAmpEntry[] = [
     create: { kind: "func", func: "auro_matic_preset" },
     read: { path: ["auro_3d", "auro_matic_preset"] },
     fromStatus: readWord,
-    write: word((c, v, z) => c.setAuroMaticPreset(v, z)),
+    write: wordOrSteps("auro_matic_preset", (c, v, z) => c.setAuroMaticPreset(v, z)),
     list: "auro_matic_preset_list",
   },
   {

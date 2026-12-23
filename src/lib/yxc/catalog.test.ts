@@ -59,7 +59,7 @@ describe("YXC_AMP_CATALOG", () => {
     for (const { entry, write } of setters) {
       const { calls, client } = recordingClient();
       const sample = entry.common.type === "boolean" ? true : entry.common.type === "number" ? 5 : "straight";
-      await write.apply(client, sample, "zone2");
+      await write.apply(client, sample, "zone2", []);
       expect(calls, `${entry.state} sent nothing`).toHaveLength(1);
       // Dropping the zone makes every write land in the main zone — the classic
       // "zone 2 volume changes the living room" bug.
