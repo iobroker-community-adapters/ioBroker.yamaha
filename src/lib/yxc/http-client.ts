@@ -919,7 +919,8 @@ export class YamahaYxcClient {
   }
 
   /**
-   * Set a zone's surround decoder (no specification; aiomusiccast/Home Assistant, pyamaha `SET_SURR_DECODER_TYPE`).
+   * Set a zone's surround decoder (no specification; MusicCast app 7.01). `pyamaha-yec` spells it `setSurrDecoderType`;
+   * Yamaha's own app decides (krobi 2026-12-23).
    *
    * @param type a decoder the zone declares (`surr_decoder_type_list`)
    * @param zone the zone
@@ -1033,7 +1034,8 @@ export class YamahaYxcClient {
   }
 
   /**
-   * Select a zone's Auro-Matic preset (`setAuroMaticPreset`, MusicCast app 7.01).
+   * Select a zone's Auro-Matic preset (`setAuroMaticPreset`, MusicCast app 7.01). Other projects send `preset=`;
+   * Yamaha's own app sends `type=` and decides (krobi 2026-12-23).
    *
    * @param type one of the zone's `auro_matic_preset_list`
    * @param zone the zone
@@ -1044,7 +1046,8 @@ export class YamahaYxcClient {
   }
 
   /**
-   * Set a zone's Auro-Matic strength (`setAuroMaticStrength`, MusicCast app 7.01).
+   * Set a zone's Auro-Matic strength (`setAuroMaticStrength`, MusicCast app 7.01). Another project sends `value=`;
+   * Yamaha's own app sends `strength=` and decides (krobi 2026-12-23).
    *
    * @param strength the strength, within the zone's declared `auro_matic_strength` range
    * @param zone the zone

@@ -165,10 +165,10 @@ const word = (set: (client: YxcClientLike, value: string, zone: string) => Promi
 });
 
 /**
- * An Auro-3D word's setter. No source shows a device taking the word itself: Yamaha's MusicCast app only ever sends
- * `next`. So the word goes out first, and where the device refuses it, the adapter steps with `next` until the zone
- * reports the word — at most once round the list, which ends where it began (krobi 2026-12-23). A word the zone does
- * not list is never stepped for.
+ * The setter of the Auro-3D listening mode and the Auro-Matic preset, and of nothing else. No source shows a device
+ * taking the word itself: Yamaha's MusicCast app only ever sends `next` for these two. So the word goes out first, and
+ * where the device refuses it, the adapter steps with `next` until the zone reports the word — at most once round the
+ * list, which ends where it began (krobi 2026-12-23). A word the zone does not list is never stepped for.
  *
  * @param field the setting's field in the status block `auro_3d`
  * @param set the client call
