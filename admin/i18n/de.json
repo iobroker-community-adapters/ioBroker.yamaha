@@ -25,7 +25,7 @@
   "dmEdit": "Bearbeiten",
   "dmDelete": "Löschen",
   "dmEditTitle": "Yamaha-Gerät bearbeiten",
-  "dmDeleteConfirm": "„%s\" samt aller Datenpunkte löschen? Historie und Visualisierungs-Bindungen gehen verloren. Ein per Netzsuche gefundenes Gerät wird nicht wieder aufgenommen, bis du es von Hand hinzufügst.",
+  "dmDeleteConfirm": "„%s\" samt aller Datenpunkte löschen? Ein per Netzsuche gefundenes Gerät wird nicht wieder aufgenommen, bis du es von Hand hinzufügst.",
   "dmActionFailed": "Die Aktion ist fehlgeschlagen: %s",
   "ipLabel": "IP",
   "datapointsHeader": "Datenpunkte",

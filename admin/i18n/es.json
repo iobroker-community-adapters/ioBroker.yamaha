@@ -25,7 +25,7 @@
   "dmEdit": "Editar",
   "dmDelete": "Eliminar",
   "dmEditTitle": "Editar dispositivo Yamaha",
-  "dmDeleteConfirm": "¿Eliminar \"%s\" junto con todos sus puntos de datos? Se perderán su historial y los enlaces de visualización. Un dispositivo encontrado por la búsqueda en red no se vuelve a añadir hasta que lo añadas a mano.",
+  "dmDeleteConfirm": "¿Eliminar \"%s\" junto con todos sus puntos de datos? Un dispositivo encontrado por la búsqueda en red no se vuelve a añadir hasta que lo añadas a mano.",
   "dmActionFailed": "La acción ha fallado: %s",
   "ipLabel": "IP",
   "datapointsHeader": "Puntos de datos",

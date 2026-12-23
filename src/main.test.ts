@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { vi } from "vitest";
+import { vi, type Mock } from "vitest";
 import type * as OsModule from "node:os";
 import type * as DiscoveredStoreModule from "./lib/discovered-store";
 
@@ -2140,6 +2140,47 @@ describe("Yamaha auto-discovery", () => {
     ctx.i.objects.set("RX-V685.player", { type: "channel", common: {}, native: {} });
     await ctx.i.removeDevice("RX-V685");
     expect(ctx.i.log.info).toHaveBeenCalledWith(`RX-V685: device deleted — removed ${before + 1} datapoint(s)`);
+  });
+
+  it("removeDevice does not count a datapoint the user's deletion options keep", async () => {
+    mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
+    const ctx = setup({ entered: [], deleteRecordedStates: false });
+    await ctx.i.onReady();
+    await flush();
+    const before = [...ctx.i.objects.entries()].filter(
+      ([k, v]) => k.startsWith("RX-V685.") && (v as { type?: string }).type === "state",
+    ).length;
+    expect(before).toBeGreaterThan(0);
+    ctx.i.objects.set("RX-V685.player", { type: "channel", common: {}, native: {} });
+    ctx.i.objects.set("RX-V685.player.track", {
+      type: "state",
+      common: { custom: { "history.0": { enabled: true } } },
+      native: {},
+    });
+    await ctx.i.removeDevice("RX-V685");
+    // The recorded one stays with the objects above it, every other datapoint went — and only those count.
+    expect([...ctx.i.objects.keys()].filter(k => k.startsWith("RX-V685")).sort()).toEqual([
+      "RX-V685",
+      "RX-V685.player",
+      "RX-V685.player.track",
+    ]);
+    expect(ctx.i.log.info).toHaveBeenCalledWith(`RX-V685: device deleted — removed ${before} datapoint(s)`);
+  });
+
+  it("removeDevice still says the device is gone when its datapoints cannot be counted afterwards", async () => {
+    mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
+    const ctx = setup({ entered: [] });
+    await ctx.i.onReady();
+    await flush();
+    const before = [...ctx.i.objects.entries()].filter(
+      ([k, v]) => k.startsWith("RX-V685.") && (v as { type?: string }).type === "state",
+    ).length;
+    const listing = (ctx.i as unknown as { getAdapterObjectsAsync: Mock<() => Promise<unknown>> })
+      .getAdapterObjectsAsync;
+    const answer = await listing();
+    listing.mockResolvedValueOnce(answer).mockRejectedValueOnce(new Error("DB closed"));
+    await expect(ctx.i.removeDevice("RX-V685")).resolves.toBe(true);
+    expect(ctx.i.log.info).toHaveBeenCalledWith(`RX-V685: device deleted — removed ${before} datapoint(s)`);
   });
 
   it("removeDevice forgets what it cached, so the same id starts clean", async () => {

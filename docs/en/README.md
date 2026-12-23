@@ -206,10 +206,10 @@ if it cannot use the port, one warning says so and the adapter falls back to sea
 periodically.
 
 **Deleting is final.** The delete button on a card asks first and tells you what goes with
-the device: all of its datapoints, their history and every visualisation binding. A device the
-network search found is not added again — it is on the exclusion list until you either add it
-by hand or tick it in **Excluded devices…** above the device list, which lets the next search
-take it back.
+the device: all of its datapoints. What happens to datapoints you record and to their recorded
+data is up to the two deletion options in the settings. A device the network search found is not
+added again — it is on the exclusion list until you either add it by hand or tick it in
+**Excluded devices…** above the device list, which lets the next search take it back.
 
 **A refused command shows up in the log.** If a receiver rejects something — a scene its
 generation does not support, a function that is unavailable in standby — you will find it as

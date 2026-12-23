@@ -98,6 +98,7 @@ an issue, attach the diagnostics report from the **Expert** tab of the instance 
 - (krobipd) Improved: Slow devices get more time to answer, and an unclear playback error shows the reason the device gives
 - (krobipd) Fixed: More speakers and soundbars show the right icon
 - (krobipd) New: Two settings decide what happens to a datapoint you record when the adapter no longer provides it
+- (krobipd) Fixed: The question before deleting a device no longer says its history is lost, and the log counts only what was deleted
 - (krobipd) Improved: Every datapoint explains itself in the object tree
 - (krobipd) Improved: Your aliases follow when a device gets its new id
 - (krobipd) Changed: A start that fails ends the instance with an error instead of leaving it running without function

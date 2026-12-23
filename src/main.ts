@@ -1444,17 +1444,12 @@ class Yamaha extends utils.Adapter {
     this.perDevice.forget(deviceId);
     // Counted like the datapoint balance — state objects only, not the channels and the device
     // node around them — so the one line below says what the delete took (krobi 2026-09-22).
-    let removed = 0;
-    try {
-      const prefix = `${this.namespace}.${deviceId}.`;
-      const listing = await this.getAdapterObjectsAsync();
-      removed = Object.entries(listing).filter(([id, obj]) => id.startsWith(prefix) && obj?.type === "state").length;
-    } catch (e) {
-      this.log.debug(`${deviceId}: could not count its datapoints before the delete (${errText(e)})`);
-    }
+    const before = await this.countDatapoints(deviceId);
     let gone = true;
     try {
       await this.deleteObject(deviceId, true);
+      // A datapoint the user's deletion options keep stays — the removal names it in its own line.
+      const removed = Math.max(0, before - (await this.countDatapoints(deviceId)));
       this.log.info(`${deviceId}: device deleted — removed ${removed} datapoint(s)`);
     } catch (e) {
       gone = false;
@@ -1465,6 +1460,23 @@ class Yamaha extends utils.Adapter {
     // The last device gone: nothing else would arm a search any more (audit 2026-09-24, A11).
     this.scheduleIdleSearch();
     return gone;
+  }
+
+  /**
+   * How many datapoints a device has in the object tree right now — for a log line, so a failed read counts none.
+   *
+   * @param deviceId the id-safe device id
+   * @returns the number of its state objects
+   */
+  private async countDatapoints(deviceId: string): Promise<number> {
+    try {
+      const prefix = `${this.namespace}.${deviceId}.`;
+      const listing = await this.getAdapterObjectsAsync();
+      return Object.entries(listing).filter(([id, obj]) => id.startsWith(prefix) && obj?.type === "state").length;
+    } catch (e) {
+      this.log.debug(`${deviceId}: could not count its datapoints (${errText(e)})`);
+      return 0;
+    }
   }
 
   /**

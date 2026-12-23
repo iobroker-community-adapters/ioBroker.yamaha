@@ -193,7 +193,8 @@ Port 1900 mit anderen UPnP-Diensten auf deinem Rechner; kann er den Port nicht n
 eine Warnung im Log und der Adapter sucht nur noch periodisch.
 
 **Löschen ist endgültig.** Der Löschknopf auf einer Karte fragt zuerst und sagt, was mit dem
-Gerät geht: alle seine Datenpunkte, ihre Historie und jede Visualisierungs-Bindung. Ein per
+Gerät geht: alle seine Datenpunkte. Was mit Datenpunkten geschieht, die du aufzeichnest, und
+mit ihren aufgezeichneten Daten, bestimmen die zwei Löschoptionen in den Einstellungen. Ein per
 Netzsuche gefundenes Gerät wird nicht wieder aufgenommen — es steht auf der Ausschlussliste,
 bis du es entweder von Hand hinzufügst oder in **Ausgeschlossene Geräte…** über der
 Geräteliste anhakst; dann nimmt die nächste Suche es wieder auf.

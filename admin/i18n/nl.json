@@ -25,7 +25,7 @@
   "dmEdit": "Bewerken",
   "dmDelete": "Verwijderen",
   "dmEditTitle": "Yamaha-apparaat bewerken",
-  "dmDeleteConfirm": "\"%s\" samen met al zijn datapunten verwijderen? De historie en visualisatiekoppelingen gaan verloren. Een apparaat dat de netwerkzoekopdracht vond, wordt pas weer toegevoegd als je het handmatig toevoegt.",
+  "dmDeleteConfirm": "\"%s\" samen met al zijn datapunten verwijderen? Een apparaat dat de netwerkzoekopdracht vond, wordt pas weer toegevoegd als je het handmatig toevoegt.",
   "dmActionFailed": "De actie is mislukt: %s",
   "ipLabel": "IP",
   "datapointsHeader": "Datapunten",

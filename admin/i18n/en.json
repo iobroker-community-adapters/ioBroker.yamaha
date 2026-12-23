@@ -25,7 +25,7 @@
   "dmEdit": "Edit",
   "dmDelete": "Delete",
   "dmEditTitle": "Edit Yamaha device",
-  "dmDeleteConfirm": "Delete \"%s\" together with all of its datapoints? Its history and any visualisation bindings are lost. A device the network search found is not added again until you add it by hand.",
+  "dmDeleteConfirm": "Delete \"%s\" together with all of its datapoints? A device the network search found is not added again until you add it by hand.",
   "dmActionFailed": "The action failed: %s",
   "ipLabel": "IP",
   "datapointsHeader": "Data points",
