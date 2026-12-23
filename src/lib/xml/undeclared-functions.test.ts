@@ -376,7 +376,13 @@ describe("completeDescriptor", () => {
     ["HTR-9063", true, true],
   ])("%s has the functions of its class (dialogue lift %s, video preset %s)", (model, lift, preset) => {
     const own = { "Power_Control,Power": { words: ["On", "Standby"] } };
-    const main = completeDescriptor(model, bare({ Main_Zone: own })).puts!.Main_Zone;
+    const puts = completeDescriptor(model, bare({ Main_Zone: own, Zone_2: own, Zone_3: own })).puts!;
+    const main = puts.Main_Zone;
+    // The side zones' tone goes with the class as well: the middle one has it in zone 2 alone.
+    for (const band of ["Bass", "Treble"]) {
+      expect(`Sound_Video,Tone,${band}` in puts.Zone_2).toBe(lift);
+      expect(`Sound_Video,Tone,${band}` in puts.Zone_3).toBe(preset);
+    }
     expect("Surround,Dialogue_Lift" in main).toBe(lift);
     expect("Sound_Video,HDMI,Processing,Preset_Sel,Current" in main).toBe(preset);
   });

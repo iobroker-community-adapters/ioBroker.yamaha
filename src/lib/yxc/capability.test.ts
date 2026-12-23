@@ -118,6 +118,20 @@ describe("parseYxcFeatures", () => {
     expect(main?.valueLists?.["sound.toneMode"]).toBeDefined();
   });
 
+  test("a word that steps through a list is no value of it", () => {
+    const main = parseYxcFeatures(rxA2070).zones.find(z => z.id === "main");
+    expect(main?.valueLists?.["sound.surroundDecoder"]).toContain("auto");
+    expect(main?.valueLists?.["sound.surroundDecoder"]).not.toContain("toggle");
+    const zone = {
+      id: "main",
+      auro_3d_listening_mode_list: ["prev", "next", "auro_3d", "native"],
+      auro_matic_preset_list: ["prev", "next"],
+    };
+    expect(parseYxcFeatures({ zone: [zone] }).zones[0].valueLists).toEqual({
+      "sound.auro3dMode": ["auro_3d", "native"],
+    });
+  });
+
   test("parses the tuner features: bands and a per-band (separate) preset list", () => {
     // ISX-18D: func_list fm/dab plus non-band flags, preset {type separate, num 30}.
     const tuner = parseYxcFeatures(isx18d).tuner;

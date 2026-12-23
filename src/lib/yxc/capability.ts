@@ -202,6 +202,13 @@ const ZONE_VALUE_LISTS: ReadonlyArray<readonly [field: string, state: string]> =
 ];
 
 /**
+ * Words a value list may carry that are no value: they step to the neighbour (`surr_decoder_type_list` declares
+ * `toggle` on every captured receiver, the MusicCast app sends `next` for the Auro-3D settings). The device never
+ * reports one, so none is offered in a dropdown.
+ */
+const STEP_WORDS: ReadonlySet<string> = new Set(["prev", "next", "toggle"]);
+
+/**
  * Collect a zone's per-device value lists (sound programs, decoder types, …) from its
  * getFeatures entry, keyed by the unified state id they belong to.
  *
@@ -211,7 +218,7 @@ const ZONE_VALUE_LISTS: ReadonlyArray<readonly [field: string, state: string]> =
 function parseValueLists(zone: Record<string, unknown>): Record<string, string[]> | undefined {
   const lists: Record<string, string[]> = {};
   for (const [field, stateId] of ZONE_VALUE_LISTS) {
-    const values = stringList(zone[field]);
+    const values = stringList(zone[field]).filter(word => !STEP_WORDS.has(word));
     if (values.length > 0) {
       lists[stateId] = values;
     }

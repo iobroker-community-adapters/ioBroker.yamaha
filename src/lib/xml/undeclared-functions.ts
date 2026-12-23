@@ -107,7 +107,7 @@ const Y2010_BASE: readonly UndeclaredFunction[] = [
   PARTY,
 ];
 
-/** 2010, the middle class (`3gb`: RX-V1067, RX-A1000). */
+/** 2010, the middle class (`3gb`: RX-V1067, RX-A1000, HTR-8063) — its only side zone with a tone control is zone 2. */
 const Y2010_MIDDLE: readonly UndeclaredFunction[] = [
   ...Y2010_BASE,
   at("sound.cinemaDsp3d", MAIN, "Surround,_3D_Cinema_DSP", AUTO),
@@ -117,13 +117,15 @@ const Y2010_MIDDLE: readonly UndeclaredFunction[] = [
     exp: 0,
     unit: "",
   }),
-  at("sound.bass", SIDE_ZONES, "Sound_Video,Tone,Bass", dB(around(10, 2))),
-  at("sound.treble", SIDE_ZONES, "Sound_Video,Tone,Treble", dB(around(10, 2))),
+  at("sound.bass", ["zone2"], "Sound_Video,Tone,Bass", dB(around(10, 2))),
+  at("sound.treble", ["zone2"], "Sound_Video,Tone,Treble", dB(around(10, 2))),
 ];
 
-/** 2010, the upper class (`3gc`: RX-V2067, RX-V3067, RX-A2000, RX-A3000). */
+/** 2010, the upper class (`3gc`: RX-V2067, RX-V3067, RX-A2000, RX-A3000, HTR-9063) — zone 3 has a tone control too. */
 const Y2010_TOP: readonly UndeclaredFunction[] = [
   ...Y2010_MIDDLE,
+  at("sound.bass", ["zone3"], "Sound_Video,Tone,Bass", dB(around(10, 2))),
+  at("sound.treble", ["zone3"], "Sound_Video,Tone,Treble", dB(around(10, 2))),
   at("hdmi.videoPreset", MAIN, "Sound_Video,HDMI,Processing,Preset_Sel,Current", PRESET),
 ];
 
