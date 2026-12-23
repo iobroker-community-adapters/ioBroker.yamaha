@@ -274,7 +274,7 @@ function listedValues(form: DatapointForm): boolean {
  * most modern one; if the command does not work with it, then the next one"). The ownership itself
  * does not move. Only where the value keeps its meaning: the same values ({@link sameValues}) and — where a
  * dropdown is involved — the same wire vocabulary: "HDMI1" is not "hdmi1". A transport that only reads the
- * datapoint cannot carry a write (`hdmi.out3`, `sound.surroundAI` on MusicCast — audit 2026-09-29, A27).
+ * datapoint cannot carry a write (`hdmi.out3` on MusicCast — audit 2026-09-29, A27).
  *
  * @param from the owner and its form — as it built the datapoint, or as the datapoint stands in the tree
  * @param from.transport the owner

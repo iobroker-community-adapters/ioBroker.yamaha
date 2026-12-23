@@ -830,5 +830,20 @@
   "explainEqualizerHigh": "Versterkt of verzwakt de hoge tonen.",
   "explainServerZone": "De zone van dit apparaat waarvan de gekoppelde apparaten het geluid afspelen.",
   "explainSpeakers": "Schakelt de luidsprekers op dit klemmenpaar in of uit.",
-  "explainMonaural": "Speelt beide stereokanalen samen als één af."
+  "explainMonaural": "Speelt beide stereokanalen samen als één af.",
+  "auro3dMode": "Auro-3D-luistermodus",
+  "descAuro3dMode": "Of het geluid ongewijzigd, als surround of met hoogtekanalen in Auro-3D wordt weergegeven.",
+  "auroMaticPreset": "Auro-Matic-voorinstelling",
+  "descAuroMaticPreset": "Het ruimte-effect dat Auro-Matic maakt bij het toevoegen van hoogtekanalen.",
+  "auroMaticStrength": "Auro-Matic-sterkte",
+  "descAuroMaticStrength": "Hoe sterk Auro-Matic de hoogtekanalen bijmengt.",
+  "labelAuro3d": "AURO-3D",
+  "labelAuroNative": "Ongewijzigd",
+  "labelAuroSurround": "Surround",
+  "labelAuroSmall": "Klein",
+  "labelAuroMedium": "Middel",
+  "labelAuroLarge": "Groot",
+  "labelAuroMovie": "Film",
+  "labelAuroSpeech": "Spraak",
+  "labelPlayError12": "Reden in de fouttekst"
 }

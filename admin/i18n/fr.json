@@ -830,5 +830,20 @@
   "explainEqualizerHigh": "Renforce ou atténue les sons aigus.",
   "explainServerZone": "La zone de cet appareil dont les appareils liés diffusent le son.",
   "explainSpeakers": "Active ou désactive les enceintes reliées à cette paire de bornes.",
-  "explainMonaural": "Lit les deux canaux stéréo ensemble comme un seul."
+  "explainMonaural": "Lit les deux canaux stéréo ensemble comme un seul.",
+  "auro3dMode": "Mode d’écoute Auro-3D",
+  "descAuro3dMode": "Indique si le son est restitué tel quel, en surround ou avec des canaux de hauteur en Auro-3D.",
+  "auroMaticPreset": "Préréglage Auro-Matic",
+  "descAuroMaticPreset": "L’effet de salle que crée Auro-Matic en ajoutant des canaux de hauteur.",
+  "auroMaticStrength": "Intensité Auro-Matic",
+  "descAuroMaticStrength": "Avec quelle intensité Auro-Matic mélange les canaux de hauteur.",
+  "labelAuro3d": "AURO-3D",
+  "labelAuroNative": "Inchangé",
+  "labelAuroSurround": "Surround",
+  "labelAuroSmall": "Petite",
+  "labelAuroMedium": "Moyenne",
+  "labelAuroLarge": "Grande",
+  "labelAuroMovie": "Film",
+  "labelAuroSpeech": "Voix",
+  "labelPlayError12": "Raison dans le texte d’erreur"
 }

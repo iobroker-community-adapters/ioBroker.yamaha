@@ -142,12 +142,15 @@ export const XML_AMP_CATALOG: XmlAmpEntry[] = [
     statusField: "soundProgram",
     // No write paths: the 2008 description declares no PUT for `Surr` while openHAB writes it there —
     // the known gap of that description (D12), so the program stays writable without its declaration.
-    toInner: (value, dialect) =>
-      // The 2008 generation leaves Straight on unless the write turns it off in the same command
-      // (openHAB `ZoneControlXML`, the only source — its desc declares no PUT for `Surr`; D12).
-      dialect === "legacy"
-        ? `<Surr><Pgm_Sel><Straight>Off</Straight><Pgm>${escapeXmlText(value)}</Pgm></Pgm_Sel></Surr>`
-        : `<Surround><Program_Sel><Current><Sound_Program>${escapeXmlText(value)}</Sound_Program></Current></Program_Sel></Surround>`,
+    // The 2009 receivers take the program as the text of `Pgm_Sel` itself.
+    toInner: (value, dialect, form) =>
+      form?.programFlat
+        ? `<Surr><Pgm_Sel>${escapeXmlText(value)}</Pgm_Sel></Surr>`
+        : // The 2008 generation leaves Straight on unless the write turns it off in the same command
+          // (openHAB `ZoneControlXML`, the only source — its desc declares no PUT for `Surr`; D12).
+          dialect === "legacy"
+          ? `<Surr><Pgm_Sel><Straight>Off</Straight><Pgm>${escapeXmlText(value)}</Pgm></Pgm_Sel></Surr>`
+          : `<Surround><Program_Sel><Current><Sound_Program>${escapeXmlText(value)}</Sound_Program></Current></Program_Sel></Surround>`,
   },
   {
     state: "sound.pureDirect",

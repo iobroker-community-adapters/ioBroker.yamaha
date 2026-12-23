@@ -89,6 +89,13 @@ an issue, attach the diagnostics report from the **Expert** tab of the instance 
 - (krobipd) Fixed: The cover address is again exactly the one the receiver reports, nothing is appended to it anymore
 - (krobipd) Changed: Datapoints of zones 2 to 4, Zone B, list slots and source presets name their zone, slot or source ("Zone 2 Mute"); the ids stay
 - (krobipd) Changed: Text, model, firmware, tuner frequency and play time datapoints carry the standard roles; several translations are fixed
+- (krobipd) New: Receivers from 2008 to 2011 offer bass, treble, Pure Direct, Adaptive DRC and more over XML, wherever they answer
+- (krobipd) Fixed: The sound program of the RX-V2065 and HTR-6295 is shown and can be set
+- (krobipd) New: Auro-3D listening mode, Auro-Matic preset and strength on MusicCast devices
+- (krobipd) New: Surround:AI, the contents display and the HDMI video preset can be set on MusicCast devices
+- (krobipd) Fixed: A malformed Auro-3D status no longer keeps a zone from updating
+- (krobipd) Improved: Slow devices get more time to answer, and an unclear playback error shows the reason the device gives
+- (krobipd) Fixed: More speakers and soundbars show the right icon
 - (krobipd) New: Two settings decide what happens to a datapoint you record when the adapter no longer provides it
 - (krobipd) Improved: Every datapoint explains itself in the object tree
 - (krobipd) Improved: Your aliases follow when a device gets its new id

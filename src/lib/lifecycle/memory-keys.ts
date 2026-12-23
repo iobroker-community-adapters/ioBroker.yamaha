@@ -88,6 +88,17 @@ export function xmlStatusFieldsKey(zone: string): string {
 }
 
 /**
+ * XML: whether one function outside desc.xml and Basic_Status answered (2008–2011 receivers).
+ *
+ * @param element the element it is addressed on
+ * @param path the path it is written on
+ * @returns the key
+ */
+export function xmlFunctionKey(element: string, path: string): string {
+  return `xmlFunction:${element},${path}`;
+}
+
+/**
  * XML: the zone names one zone declared.
  *
  * @param zone the zone key

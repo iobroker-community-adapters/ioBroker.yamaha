@@ -424,13 +424,14 @@ export const YXC_AMP_CATALOG: YxcAmpEntry[] = [
       nameKey: "contentsDisplay",
       descKey: "descContentsDisplay",
       type: "boolean",
-      role: "indicator",
+      role: "switch",
       read: true,
-      write: false,
+      write: true,
     },
     create: { kind: "func", func: "contents_display" },
     read: { field: "contents_display" },
     fromStatus: readSwitch,
+    write: onOff((c, on, z) => c.setContentsDisplay(on, z)),
   },
   {
     state: "sound.surroundDecoder",
@@ -640,23 +641,72 @@ export const YXC_AMP_CATALOG: YxcAmpEntry[] = [
     write: onOff((c, on, z) => c.set3dSurround(on, z)),
   },
   {
-    // Surround:AI — declared as `surround_ai` and reported in getStatus by the RX-A3080 capture
-    // (the one bundled device of its class). Read-only here: no bundled reference documents a
-    // MusicCast setter, so the YNCA SURROUNDAI switch stays the writable one and wins the
-    // datapoint where both transports are live (owner policy). Same id as the YNCA entry —
-    // one capability, one canonical id.
+    // Surround:AI — declared as `surround_ai` and reported in getStatus by the RX-A3080 capture. No specification
+    // names the setter; Yamaha's own MusicCast app sends `setSurroundAI` (app analysis 2026-12-23), like
+    // `setContentsDisplay` above. Same id and form as the YNCA switch.
     state: "sound.surroundAI",
     common: {
       nameKey: "surroundAI",
       descKey: "descSurroundAI",
       type: "boolean",
-      role: "indicator",
+      role: "switch",
       read: true,
-      write: false,
+      write: true,
     },
     create: { kind: "func", func: "surround_ai" },
     read: { field: "surround_ai" },
     fromStatus: readSwitch,
+    write: onOff((c, on, z) => c.setSurroundAI(on, z)),
+  },
+  // Auro-3D (RX-A4A class, by firmware): three settings of the zone, named, listed and written as Yamaha's own
+  // MusicCast app does it (app analysis 2026-12-23) — no specification carries them, YNCA has no command for them.
+  {
+    state: "sound.auro3dMode",
+    common: {
+      nameKey: "auro3dMode",
+      descKey: "descAuro3dMode",
+      type: "string",
+      role: "text",
+      read: true,
+      write: true,
+    },
+    create: { kind: "func", func: "auro_3d_listening_mode" },
+    read: { path: ["auro_3d", "listening_mode"] },
+    fromStatus: readWord,
+    write: word((c, v, z) => c.setAuro3dListeningMode(v, z)),
+    list: "auro_3d_listening_mode_list",
+  },
+  {
+    state: "sound.auroMaticPreset",
+    common: {
+      nameKey: "auroMaticPreset",
+      descKey: "descAuroMaticPreset",
+      type: "string",
+      role: "text",
+      read: true,
+      write: true,
+    },
+    create: { kind: "func", func: "auro_matic_preset" },
+    read: { path: ["auro_3d", "auro_matic_preset"] },
+    fromStatus: readWord,
+    write: word((c, v, z) => c.setAuroMaticPreset(v, z)),
+    list: "auro_matic_preset_list",
+  },
+  {
+    state: "sound.auroMaticStrength",
+    common: {
+      nameKey: "auroMaticStrength",
+      descKey: "descAuroMaticStrength",
+      type: "number",
+      role: "level",
+      read: true,
+      write: true,
+    },
+    create: { kind: "func", func: "auro_matic_strength" },
+    read: { path: ["auro_3d", "auro_matic_strength"] },
+    fromStatus: readNumber,
+    write: numeric((c, v, z) => c.setAuroMaticStrength(v, z)),
+    range: "auro_matic_strength",
   },
   {
     state: "sound.dialogueLift",

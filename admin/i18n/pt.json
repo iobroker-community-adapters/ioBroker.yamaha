@@ -830,5 +830,20 @@
   "explainEqualizerHigh": "Reforça ou atenua os tons agudos.",
   "explainServerZone": "A zona deste dispositivo cujo som os dispositivos ligados reproduzem.",
   "explainSpeakers": "Liga ou desliga as colunas ligadas a este par de terminais.",
-  "explainMonaural": "Reproduz os dois canais estéreo juntos como um só."
+  "explainMonaural": "Reproduz os dois canais estéreo juntos como um só.",
+  "auro3dMode": "Modo de audição Auro-3D",
+  "descAuro3dMode": "Se o som é reproduzido tal como está, em surround ou com canais de altura em Auro-3D.",
+  "auroMaticPreset": "Predefinição Auro-Matic",
+  "descAuroMaticPreset": "O efeito de sala que o Auro-Matic cria ao acrescentar canais de altura.",
+  "auroMaticStrength": "Intensidade do Auro-Matic",
+  "descAuroMaticStrength": "Com que intensidade o Auro-Matic mistura os canais de altura.",
+  "labelAuro3d": "AURO-3D",
+  "labelAuroNative": "Original",
+  "labelAuroSurround": "Surround",
+  "labelAuroSmall": "Pequena",
+  "labelAuroMedium": "Média",
+  "labelAuroLarge": "Grande",
+  "labelAuroMovie": "Filme",
+  "labelAuroSpeech": "Voz",
+  "labelPlayError12": "Motivo no texto do erro"
 }

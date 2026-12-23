@@ -559,6 +559,11 @@ export interface XmlZoneForm {
   toneManual?: boolean;
   /** Enhancer under `Surround,Current`. */
   enhancerCurrent?: boolean;
+  /**
+   * The sound program directly in `Surr,Pgm_Sel`, STRAIGHT being one of the programs (2009: RX-V2065, HTR-6295 —
+   * Yamaha's AV Controller app and FHEM `71_YAMAHA_AVR.pm`).
+   */
+  programFlat?: boolean;
   /** Per state, the step the zone declares for its level — the grid a written value snaps to (D10/D16). */
   steps?: Record<string, number>;
 }
@@ -758,7 +763,18 @@ export function zonePad(puts: Record<string, Record<string, XmlDeclaredPut>>, el
  * @returns the inner XML
  */
 export function padInner(path: string, word: string): string {
-  return path.split(",").reduceRight((inner, element) => `<${element}>${inner}</${element}>`, escapeXmlText(word));
+  return nestXml(path, escapeXmlText(word));
+}
+
+/**
+ * A body inside the elements of a command path: `Vol,Setting` + `GetParam` → `<Vol><Setting>GetParam</Setting></Vol>`.
+ *
+ * @param path the command path, outermost element first
+ * @param body the finished inner XML
+ * @returns the nested XML
+ */
+export function nestXml(path: string, body: string): string {
+  return path.split(",").reduceRight((inner, element) => `<${element}>${inner}</${element}>`, body);
 }
 
 /**
@@ -976,7 +992,7 @@ export function parseBasicStatus(body: string): BasicStatus {
   }
   // Both dialects are read (see XmlDialect): the 2008 generation had NO volume, mute or
   // program on this transport until 2.6.0 — the very generation the transport exists for.
-  if (/<Vol>|<Pgm_Sel>/.test(xml)) {
+  if (/<Vol>/.test(xml) || (/<Pgm_Sel>/.test(xml) && !/<Volume>/.test(xml))) {
     status.dialect = "legacy";
   } else if (/<Volume>|<Program_Sel>/.test(xml)) {
     status.dialect = "classic";
@@ -996,9 +1012,11 @@ export function parseBasicStatus(body: string): BasicStatus {
   if (input) {
     status.input = decodeXmlText(input[1]);
   }
-  const soundProgram = /<(?:Sound_Program|Pgm)>([^<]+)<\/(?:Sound_Program|Pgm)>/.exec(xml);
+  // 2009 writes the program straight into `Pgm_Sel`, where 2008 nests `Straight` and `Pgm`.
+  const flatProgram = /<Pgm_Sel>([^<]*[^<\s][^<]*)<\/Pgm_Sel>/.exec(xml);
+  const soundProgram = flatProgram ?? /<(?:Sound_Program|Pgm)>([^<]+)<\/(?:Sound_Program|Pgm)>/.exec(xml);
   if (soundProgram) {
-    status.soundProgram = decodeXmlText(soundProgram[1]);
+    status.soundProgram = decodeXmlText(soundProgram[1]).trim();
   }
   const pureDirect = /<Pure_Direct>\s*<Mode>(On|Off)<\/Mode>/.exec(xml);
   if (pureDirect) {
@@ -1082,8 +1100,9 @@ export function parseBasicStatus(body: string): BasicStatus {
   const form: XmlZoneForm = {
     ...(/<Tone>\s*(?:<Mode>[^<]*<\/Mode>\s*)?<Manual>/.test(xml) ? { toneManual: true } : {}),
     ...(/<Surround>\s*<Current>\s*<Enhancer>/.test(xml) ? { enhancerCurrent: true } : {}),
+    ...(flatProgram ? { programFlat: true } : {}),
   };
-  if (form.toneManual || form.enhancerCurrent) {
+  if (Object.keys(form).length > 0) {
     status.zoneForm = form;
   }
   const cinema = /<_3D_Cinema_DSP>(Auto|Off)<\/_3D_Cinema_DSP>/.exec(xml);

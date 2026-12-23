@@ -126,6 +126,7 @@ export const STATE_LABELS: Readonly<Record<string, Readonly<Record<string, Label
     9: "labelPlayError9",
     10: "labelPlayError10",
     11: "labelPlayError11",
+    12: "labelPlayError12",
     100: "labelPlayError100",
   },
   "remote.cursor": REMOTE_CURSOR,
@@ -147,6 +148,14 @@ export const STATE_LABELS: Readonly<Record<string, Readonly<Record<string, Label
   },
   "sound.linkAudioQuality": { compressed: "labelCompressed", uncompressed: "labelUncompressed" },
   "sound.linkControl": { speed: "labelLinkSpeed", standard: "labelLinkStandard", stability: "labelLinkStability" },
+  "sound.auro3dMode": { auro_3d: "labelAuro3d", native: "labelAuroNative", surround: "labelAuroSurround" },
+  "sound.auroMaticPreset": {
+    small: "labelAuroSmall",
+    medium: "labelAuroMedium",
+    large: "labelAuroLarge",
+    movie: "labelAuroMovie",
+    speech: "labelAuroSpeech",
+  },
   // The decoders are trademarks (Dolby, DTS) and keep their names; only the automatic choice is a word.
   "sound.surroundDecoder": { Auto: "labelAutomatic" },
   "sound.toneMode": TONE_MODE,

@@ -4,7 +4,7 @@ import { errText } from "./err-text";
 import { searchInterfaces } from "./network-interfaces";
 import { localAddressOption } from "./source-address";
 import { ssdpHeader } from "./ssdp-header";
-import { readDeviceResponse } from "./util";
+import { CONNECT_TIMEOUT_MS, readDeviceResponse } from "./util";
 import { HOST_HOLD, HostHold, windowsOf } from "./host-hold";
 
 /**
@@ -217,7 +217,7 @@ export class NetworkSearch {
    */
   private fetchOnce(url: string): Promise<string> {
     return new Promise((resolve, reject) => {
-      const req = httpGet(url, localAddressOption(), res => {
+      const req = httpGet(url, { ...localAddressOption(), timeout: CONNECT_TIMEOUT_MS }, res => {
         // Bytes decoded once (a friendlyName "Küche" split inside a character became "K��che" — and a
         // second id for the same device, audit 2026-09-24 A20), capped, and the status judged: a booting
         // receiver's 404/503 is no description, so the NOTIFY retry asks again instead of judging it

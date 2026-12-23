@@ -88,10 +88,11 @@ export const OWNER_OVERRIDES: Record<string, readonly Transport[]> = {
   "sound.adaptiveDrc": ["ynca", "xml", "yxc"],
   "sound.surroundDecoder": ["ynca", "yxc"],
   // Surround:AI joined MusicCast on 2026-09-09 (the RX-A3080 declares `surround_ai` and reports it
-  // in getStatus) as a read-only indicator; YNCA's SURROUNDAI switch is the writable one.
+  // in getStatus); it writes it since 3.5.0, through a setter only Yamaha's own app names. YNCA's documented switch
+  // stays in front, so an existing receiver keeps its owner.
   "sound.surroundAI": ["ynca", "yxc"],
-  // Same class (audit 2026-09-29, B8): MusicCast reports `contents_display`, no specification names a
-  // setter; the RX-A850 list declares YNCA's CONTENTSDISP writable, six desc.xml the XML one (D15).
+  // Same class (audit 2026-09-29, B8): MusicCast reports `contents_display`, its setter is known from the app
+  // alone; the RX-A850 list declares YNCA's CONTENTSDISP writable, six desc.xml the XML one (D15).
   "sound.contentsDisplay": ["ynca", "xml", "yxc"],
   // YNCA's DTSDIALOGUECONTROL is read-only in every official list; MusicCast writes it (YXC Basic),
   // and so does XML where desc.xml declares it (RX-A2060, TSR-5810 — D15).

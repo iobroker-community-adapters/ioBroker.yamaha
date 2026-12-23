@@ -830,5 +830,20 @@
   "explainEqualizerHigh": "提升或降低高音。",
   "explainServerZone": "本设备中为已连接设备提供声音的区域。",
   "explainSpeakers": "打开或关闭接在这对端子上的扬声器。",
-  "explainMonaural": "将两个立体声声道合并为一个播放。"
+  "explainMonaural": "将两个立体声声道合并为一个播放。",
+  "auro3dMode": "Auro-3D 聆听模式",
+  "descAuro3dMode": "声音按原样、以环绕声还是以带高度声道的 Auro-3D 播放。",
+  "auroMaticPreset": "Auro-Matic 预设",
+  "descAuroMaticPreset": "Auro-Matic 添加高度声道时营造的空间效果。",
+  "auroMaticStrength": "Auro-Matic 强度",
+  "descAuroMaticStrength": "Auro-Matic 混入高度声道的强度。",
+  "labelAuro3d": "AURO-3D",
+  "labelAuroNative": "原样",
+  "labelAuroSurround": "环绕声",
+  "labelAuroSmall": "小",
+  "labelAuroMedium": "中",
+  "labelAuroLarge": "大",
+  "labelAuroMovie": "电影",
+  "labelAuroSpeech": "语音",
+  "labelPlayError12": "原因见错误文本"
 }

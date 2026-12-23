@@ -150,7 +150,7 @@ export const YXC_SYSTEM_CATALOG: YxcSystemEntry[] = [
   },
   // The fields the captured getFuncStatus answers carry beyond those four (RX-V685, RX-A3080,
   // RX-V6A — coverage audit 2026-09-09). Read-only where no setter is known (HDMI OUT 3, HDMI
-  // standby through, the headphone jack, the video preset); party mode writes through
+  // standby through, the headphone jack); party mode writes through
   // `setPartyMode`, the speaker pattern through `setSpeakerPattern`.
   {
     state: "hdmi.out3",
@@ -244,11 +244,13 @@ export const YXC_SYSTEM_CATALOG: YxcSystemEntry[] = [
       nameKey: "hdmiVideoPreset",
       descKey: "descHdmiVideoPreset",
       type: "number",
-      role: "value",
+      role: "level",
       read: true,
-      write: false,
+      write: true,
     },
     fromStatus: readNumber,
+    // No specification names the setter; Yamaha's own MusicCast app sends it (app analysis 2026-12-23).
+    write: { apply: (client, num) => client.setVideoPreset(Number(num)) },
     countId: "video_preset_num",
   },
 ];
@@ -260,19 +262,25 @@ export const YXC_SYSTEM_CATALOG: YxcSystemEntry[] = [
  *
  * @param entry the system catalog entry
  * @param value the written value
- * @param capabilities the device's declarations (the system block's ranges), when known
+ * @param capabilities the device's declarations (the system block's ranges and counts), when known
  * @returns the call, or the reason
  */
 export function systemWrite(
   entry: YxcSystemEntry,
   value: unknown,
-  capabilities?: Pick<YxcCapabilities, "systemRanges">,
+  capabilities?: Pick<YxcCapabilities, "systemRanges" | "systemCounts">,
 ): { run: (client: YxcClientLike) => Promise<unknown>; dropped?: never } | { dropped: string; run?: never } {
   const write = entry.write;
   if (!write) {
     return { dropped: "it is read-only on MusicCast" };
   }
-  const grid = entry.rangeId ? capabilities?.systemRanges?.[entry.rangeId] : undefined;
+  // A counted setting (1…n) has its count as the grid, as its datapoint shows it.
+  const count = entry.countId ? capabilities?.systemCounts?.[entry.countId] : undefined;
+  const grid = entry.rangeId
+    ? capabilities?.systemRanges?.[entry.rangeId]
+    : count !== undefined
+      ? { min: 1, max: count, step: 1 }
+      : undefined;
   const gated = gateValue(entry.common.type, value, grid);
   if (gated.dropped !== undefined) {
     return { dropped: gated.dropped };

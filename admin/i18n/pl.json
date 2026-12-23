@@ -830,5 +830,20 @@
   "explainEqualizerHigh": "Wzmacnia lub osłabia wysokie tony.",
   "explainServerZone": "Strefa tego urządzenia, której dźwięk odtwarzają połączone urządzenia.",
   "explainSpeakers": "Włącza lub wyłącza głośniki podłączone do tej pary zacisków.",
-  "explainMonaural": "Odtwarza oba kanały stereo razem jako jeden."
+  "explainMonaural": "Odtwarza oba kanały stereo razem jako jeden.",
+  "auro3dMode": "Tryb odsłuchu Auro-3D",
+  "descAuro3dMode": "Czy dźwięk jest odtwarzany bez zmian, jako surround czy z kanałami wysokości w Auro-3D.",
+  "auroMaticPreset": "Ustawienie Auro-Matic",
+  "descAuroMaticPreset": "Efekt pomieszczenia, jaki Auro-Matic tworzy przy dodawaniu kanałów wysokości.",
+  "auroMaticStrength": "Siła Auro-Matic",
+  "descAuroMaticStrength": "Jak mocno Auro-Matic domieszkuje kanały wysokości.",
+  "labelAuro3d": "AURO-3D",
+  "labelAuroNative": "Bez zmian",
+  "labelAuroSurround": "Surround",
+  "labelAuroSmall": "Małe",
+  "labelAuroMedium": "Średnie",
+  "labelAuroLarge": "Duże",
+  "labelAuroMovie": "Film",
+  "labelAuroSpeech": "Mowa",
+  "labelPlayError12": "Przyczyna w tekście błędu"
 }

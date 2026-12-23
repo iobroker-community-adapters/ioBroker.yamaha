@@ -92,7 +92,14 @@ describe("stateToYxc", () => {
     expect(await ranCall("sleep", 60)).toEqual(["sleep", [60, "main"]]);
     expect(stateToYxc("actualVolume", -40)).toBeUndefined();
     expect(stateToYxc("sound.audioSelect", "auto")).toBeUndefined();
-    expect(stateToYxc("sound.contentsDisplay", true)).toBeUndefined();
+  });
+
+  test("runs the setters known from Yamaha's own app (2026-12-23)", async () => {
+    expect(await ranCall("sound.contentsDisplay", "off")).toEqual(["setContentsDisplay", [false, "main"]]);
+    expect(await ranCall("sound.surroundAI", true)).toEqual(["setSurroundAI", [true, "main"]]);
+    expect(await ranCall("sound.auro3dMode", "native")).toEqual(["setAuro3dListeningMode", ["native", "main"]]);
+    expect(await ranCall("sound.auroMaticPreset", "movie")).toEqual(["setAuroMaticPreset", ["movie", "main"]]);
+    expect(await ranCall("sound.auroMaticStrength", 8)).toEqual(["setAuroMaticStrength", [8, "main"]]);
   });
 
   test("runs the writable amp fields through their YXC setter", async () => {

@@ -1,6 +1,13 @@
 import type { IncomingMessage } from "node:http";
 
 /**
+ * How long a device may take to accept a connection (Yamaha's MusicCast app: 3 s). It goes into the request OPTIONS:
+ * `req.setTimeout` alone starts counting only once the socket is connected, so a powerless device was waited for
+ * until the operating system gave up (measured 2026-12-23: 5 s instead of the 1.5 s set).
+ */
+export const CONNECT_TIMEOUT_MS = 3000;
+
+/**
  * Cap for every HTTP response body the adapter reads from a device: MusicCast JSON, XML
  * answers, the UPnP description of the network search. Real answers are a few KB (the
  * largest observed, the RX-V6A getFeatures map, is ~5 KB). A body growing past this is

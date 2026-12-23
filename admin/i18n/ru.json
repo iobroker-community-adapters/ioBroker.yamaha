@@ -830,5 +830,20 @@
   "explainEqualizerHigh": "Усиливает или ослабляет высокие тона.",
   "explainServerZone": "Зона этого устройства, звук которой воспроизводят связанные устройства.",
   "explainSpeakers": "Включает или выключает динамики на этой паре клемм.",
-  "explainMonaural": "Воспроизводит оба стереоканала вместе как один."
+  "explainMonaural": "Воспроизводит оба стереоканала вместе как один.",
+  "auro3dMode": "Режим прослушивания Auro-3D",
+  "descAuro3dMode": "Воспроизводится ли звук без изменений, как объёмный или с каналами высоты в Auro-3D.",
+  "auroMaticPreset": "Предустановка Auro-Matic",
+  "descAuroMaticPreset": "Эффект помещения, который Auro-Matic создаёт при добавлении каналов высоты.",
+  "auroMaticStrength": "Интенсивность Auro-Matic",
+  "descAuroMaticStrength": "Насколько сильно Auro-Matic подмешивает каналы высоты.",
+  "labelAuro3d": "AURO-3D",
+  "labelAuroNative": "Без изменений",
+  "labelAuroSurround": "Объёмный звук",
+  "labelAuroSmall": "Малое",
+  "labelAuroMedium": "Среднее",
+  "labelAuroLarge": "Большое",
+  "labelAuroMovie": "Фильм",
+  "labelAuroSpeech": "Речь",
+  "labelPlayError12": "Причина в тексте ошибки"
 }

@@ -830,5 +830,20 @@
   "explainEqualizerHigh": "Hebt die hellen Töne an oder senkt sie ab.",
   "explainServerZone": "Die Zone dieses Geräts, deren Ton die verbundenen Geräte spielen.",
   "explainSpeakers": "Schaltet die Lautsprecher an diesem Klemmenpaar ein oder aus.",
-  "explainMonaural": "Spielt beide Stereokanäle zusammen als einen."
+  "explainMonaural": "Spielt beide Stereokanäle zusammen als einen.",
+  "auro3dMode": "Auro-3D-Wiedergabeart",
+  "descAuro3dMode": "Ob der Ton unverändert, als Surround oder mit Höhenkanälen in Auro-3D wiedergegeben wird.",
+  "auroMaticPreset": "Auro-Matic-Voreinstellung",
+  "descAuroMaticPreset": "Welche Raumwirkung Auro-Matic beim Hochrechnen auf Höhenkanäle erzeugt.",
+  "auroMaticStrength": "Auro-Matic-Stärke",
+  "descAuroMaticStrength": "Wie stark Auro-Matic die Höhenkanäle beimischt.",
+  "labelAuro3d": "AURO-3D",
+  "labelAuroNative": "Unverändert",
+  "labelAuroSurround": "Surround",
+  "labelAuroSmall": "Klein",
+  "labelAuroMedium": "Mittel",
+  "labelAuroLarge": "Groß",
+  "labelAuroMovie": "Film",
+  "labelAuroSpeech": "Sprache",
+  "labelPlayError12": "Grund steht im Fehlertext"
 }

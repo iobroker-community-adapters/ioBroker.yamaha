@@ -300,6 +300,8 @@ export const NETUSB_PLAY_ERRORS: Record<number, string> = {
   9: "Genre Restricted by Streaming Credentials",
   10: "Application Restricted by Streaming Credentials",
   11: "Intent Restricted by Streaming Credentials",
+  // Not in the specification: the MusicCast app asks `getPlayErrorInfo` for the text (`playErrorInfoText`).
+  12: "Reason Given by the Device",
   100: "Multiple Errors",
 };
 

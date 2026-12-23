@@ -21,7 +21,11 @@ Funktionalität (voller MusicCast-Reichtum). Vorbild-Adapter (Multi-Transport): 
   (Medien/Tuner/CD/Multiroom), via `yamaha-yxc-nodejs`. Re-Subscribe-Keepalive Pflicht (der musiccast-Bug).
 - **XML-Schreibbarkeit kommt aus desc.xml:** wo die Gerätebeschreibung eine Befehlsliste deklariert, ist ein Datenpunkt
   genau dort schreibbar, wo sie einen seiner `putPaths` für die Zone deklariert, mit den dort deklarierten Grenzen
-  (`descriptorPuts`); ohne Beschreibung (2020er Generation) gilt die Katalogregel. Die Wiedergabe liest XML aus dem
+  (`descriptorPuts`); ohne Beschreibung (2020er Generation) gilt die Katalogregel. **Was die Receiver von 2008 bis 2011
+  können, ohne es zu sagen** (weder desc.xml noch `Basic_Status`), steht je Modell in `xml/undeclared-functions.ts`: Quelle
+  sind die Ergänzungsdateien der Yamaha-App „AV Controller“, jede Funktion hat ein eigenes GET, und ein Datenpunkt entsteht
+  nur, wo der Receiver es beantwortet (Y-23). Programmlisten, Sleep und Enhancer ergänzt `completeDescriptor`; was die desc
+  selbst deklariert, bleibt. 2009 (RX-V2065, HTR-6295) trägt das Programm direkt in `Pgm_Sel` (`programFlat`). Die Wiedergabe liest XML aus dem
   `Play_Info` der Quelle, die das Gerät je Eingang als `Src_Name` deklariert.
 - **Wertebeschriftungen kommen aus EINER Tabelle** (`catalog/state-labels.ts`, angewandt in `main.ts` `writePresented`
   in der Systemsprache): die Transporte deklarieren, WELCHE Werte ein Datenpunkt nimmt, die Tabelle sagt, wie sie

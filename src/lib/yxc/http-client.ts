@@ -1,6 +1,6 @@
 import { get as httpGet, request as httpRequest, type IncomingMessage } from "node:http";
 import type { CommandGate, CommandPriority } from "../lifecycle/command-gate";
-import { HttpStatusError, readDeviceResponse } from "../util";
+import { CONNECT_TIMEOUT_MS, HttpStatusError, readDeviceResponse } from "../util";
 import { errText } from "../err-text";
 import { localAddressOption } from "../source-address";
 import { HOST_HOLD } from "../host-hold";
@@ -51,16 +51,23 @@ export type YxcPlayer = "netusb" | "cd";
 /** The playback words both players take (YXC Basic §7.3 netusb, §8.2 cd). */
 export type YxcPlayback = "play" | "pause" | "stop" | "next" | "previous";
 
-/** Timeout for a single YXC HTTP request, so an unresponsive device cannot hang the keepalive. */
-const REQUEST_TIMEOUT_MS = 4000;
+/**
+ * How long a connected device may take for its answer — Yamaha's own MusicCast app waits 6 s for every ordinary
+ * request (app analysis 2026-12-23); the 4 s that stood here gave a slow device up two seconds too early.
+ */
+const REQUEST_TIMEOUT_MS = 6000;
 
 /**
  * `getListInfo` may take up to 30 seconds and blocks every other command meanwhile (YXC Basic
  * Rev 1.10 §13.1.6). Cut at 4 s it counted as "no answer": the gate let the next command through to
  * a device still busy, that one timed out too, and the liveness check that follows reported the
- * device gone (audit 2026-09-24, C26).
+ * device gone (audit 2026-09-24, C26). `getNameText` is in the app's long group as well (66 s there); it gets the
+ * same 30 s, because the gate holds every other command behind it.
  */
-const LIST_INFO_TIMEOUT_MS = 30_000;
+const SLOW_REQUEST_TIMEOUT_MS = 30_000;
+
+/** The reads that may take long (see {@link SLOW_REQUEST_TIMEOUT_MS}). */
+const SLOW_READS: ReadonlySet<string> = new Set(["/netusb/getListInfo", "/system/getNameText"]);
 
 /**
  * How long one request may take before it counts as unanswered.
@@ -69,7 +76,7 @@ const LIST_INFO_TIMEOUT_MS = 30_000;
  * @returns the timeout in ms
  */
 export function requestTimeoutFor(command: string): number {
-  return command.startsWith("/netusb/getListInfo") ? LIST_INFO_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
+  return SLOW_READS.has(command.split("?")[0]) ? SLOW_REQUEST_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
 }
 
 /** Base path of the Yamaha Extended Control HTTP API. */
@@ -216,7 +223,7 @@ function sendOnce(ip: string, command: string, body?: string): Promise<unknown> 
       readDeviceResponse(res, command).then(
         text => {
           try {
-            resolve(assertOk(JSON.parse(text), command));
+            resolve(assertOk(parseAnswer(text), command));
           } catch (e) {
             reject(e instanceof Error ? e : new Error(errText(e)));
           }
@@ -226,24 +233,51 @@ function sendOnce(ip: string, command: string, body?: string): Promise<unknown> 
     };
     const req =
       body === undefined
-        ? httpGet(url, { headers: { ...YXC_SUBSCRIPTION_HEADERS }, ...localAddressOption() }, onResponse)
+        ? httpGet(
+            url,
+            { headers: { ...YXC_SUBSCRIPTION_HEADERS }, ...localAddressOption(), timeout: CONNECT_TIMEOUT_MS },
+            onResponse,
+          )
         : httpRequest(
             url,
             {
               method: "POST",
               headers: { "Content-Type": "application/json", ...YXC_SUBSCRIPTION_HEADERS },
               ...localAddressOption(),
+              timeout: CONNECT_TIMEOUT_MS,
             },
             onResponse,
           );
     // Refused, reset, unreachable — and the timeout below, which destroys the request with
-    // its own error and lands here too. All of them: no device answered.
+    // its own error and lands here too. All of them: no device answered. The timeout has two halves: the one in
+    // the request options covers the connection (`setTimeout` starts counting only once connected — a powerless
+    // device was waited for until the system gave up), the one set here takes over for the answer.
     req.on("error", transportFailure);
     req.setTimeout(requestTimeoutFor(command), () => req.destroy(new Error(`YXC request timed out: ${command}`)));
     if (body !== undefined) {
       req.end(body);
     }
   });
+}
+
+/**
+ * The JSON of an answer, with the one malformed answer Yamaha's firmware is known to send repaired: a receiver with
+ * Auro-3D leaves out the comma in front of its `auro_3d` block. The MusicCast app repairs exactly this and only when
+ * the text does not parse (app analysis 2026-12-23) — unrepaired, not one value of the zone status arrived.
+ *
+ * @param text the answer body
+ * @returns the parsed answer
+ */
+function parseAnswer(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch (e) {
+    const repaired = text.replace(/\}(\s*"auro_3d")/g, "},$1");
+    if (repaired === text) {
+      throw e;
+    }
+    return JSON.parse(repaired);
+  }
 }
 
 /**
@@ -963,6 +997,81 @@ export class YamahaYxcClient {
    */
   public setGroupName(name: string): Promise<unknown> {
     return this.send("/dist/setGroupName", JSON.stringify({ name }));
+  }
+
+  /**
+   * Turn a zone's Surround:AI on/off (`setSurroundAI`, MusicCast app 7.01).
+   *
+   * @param on whether to enable
+   * @param zone the zone
+   * @returns the command response
+   */
+  public setSurroundAI(on: boolean, zone: string): Promise<unknown> {
+    return this.send(`/${zoneSeg(zone)}/setSurroundAI?enable=${flag(on)}`);
+  }
+
+  /**
+   * Turn a zone's contents display on/off (`setContentsDisplay`, MusicCast app 7.01).
+   *
+   * @param on whether to show the track information
+   * @param zone the zone
+   * @returns the command response
+   */
+  public setContentsDisplay(on: boolean, zone: string): Promise<unknown> {
+    return this.send(`/${zoneSeg(zone)}/setContentsDisplay?enable=${flag(on)}`);
+  }
+
+  /**
+   * Select a zone's Auro-3D listening mode (`setAuro3dListeningMode`, MusicCast app 7.01).
+   *
+   * @param mode one of the zone's `auro_3d_listening_mode_list`
+   * @param zone the zone
+   * @returns the command response
+   */
+  public setAuro3dListeningMode(mode: string, zone: string): Promise<unknown> {
+    return this.send(`/${zoneSeg(zone)}/setAuro3dListeningMode?mode=${q(mode)}`);
+  }
+
+  /**
+   * Select a zone's Auro-Matic preset (`setAuroMaticPreset`, MusicCast app 7.01).
+   *
+   * @param type one of the zone's `auro_matic_preset_list`
+   * @param zone the zone
+   * @returns the command response
+   */
+  public setAuroMaticPreset(type: string, zone: string): Promise<unknown> {
+    return this.send(`/${zoneSeg(zone)}/setAuroMaticPreset?type=${q(type)}`);
+  }
+
+  /**
+   * Set a zone's Auro-Matic strength (`setAuroMaticStrength`, MusicCast app 7.01).
+   *
+   * @param strength the strength, within the zone's declared `auro_matic_strength` range
+   * @param zone the zone
+   * @returns the command response
+   */
+  public setAuroMaticStrength(strength: number, zone: string): Promise<unknown> {
+    return this.send(`/${zoneSeg(zone)}/setAuroMaticStrength?strength=${q(strength)}`);
+  }
+
+  /**
+   * Select the stored video-processing preset (`setVideoPreset`, MusicCast app 7.01).
+   *
+   * @param num the preset, 1 to the declared `video_preset_num`
+   * @returns the command response
+   */
+  public setVideoPreset(num: number): Promise<unknown> {
+    return this.send(`/system/setVideoPreset?num=${q(num)}`);
+  }
+
+  /**
+   * Read what the network player says about a playback error of code 12, whose text only the device knows
+   * (`getPlayErrorInfo`, MusicCast app 7.01).
+   *
+   * @returns the getPlayErrorInfo response
+   */
+  public getPlayErrorInfo(): Promise<unknown> {
+    return this.send("/netusb/getPlayErrorInfo");
   }
 
   /**

@@ -830,5 +830,20 @@
   "explainEqualizerHigh": "Raises or lowers the bright tones.",
   "explainServerZone": "The zone of this device whose sound the linked devices play.",
   "explainSpeakers": "Switches the speakers connected to this pair of terminals on or off.",
-  "explainMonaural": "Plays both stereo channels together as one."
+  "explainMonaural": "Plays both stereo channels together as one.",
+  "auro3dMode": "Auro-3D listening mode",
+  "descAuro3dMode": "Whether the sound plays as recorded, as surround or with height channels in Auro-3D.",
+  "auroMaticPreset": "Auro-Matic preset",
+  "descAuroMaticPreset": "The room effect Auro-Matic creates when it adds height channels.",
+  "auroMaticStrength": "Auro-Matic strength",
+  "descAuroMaticStrength": "How strongly Auro-Matic mixes in the height channels.",
+  "labelAuro3d": "AURO-3D",
+  "labelAuroNative": "As recorded",
+  "labelAuroSurround": "Surround",
+  "labelAuroSmall": "Small",
+  "labelAuroMedium": "Medium",
+  "labelAuroLarge": "Large",
+  "labelAuroMovie": "Movie",
+  "labelAuroSpeech": "Speech",
+  "labelPlayError12": "Reason in the error text"
 }

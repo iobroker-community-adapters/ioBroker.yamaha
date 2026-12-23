@@ -39,6 +39,7 @@ import type { XmlControllerContext, XmlControllerDeps, XmlWriteRoute } from "./c
 import { XmlTuner } from "./tuner";
 import { XmlPlayerBlocks } from "./player-blocks";
 import { XmlDeclaredCommands } from "./declared-commands";
+import { completeDescriptor, XmlUndeclaredFunctions } from "./undeclared-functions";
 
 /** Probe-memory key: the zones this receiver answered on — a zone stays when one Basic_Status fails. */
 const ZONES_KEY = MEMORY_KEY.xmlZones;
@@ -98,6 +99,8 @@ export class XmlDeviceController {
   private readonly players: XmlPlayerBlocks;
   /** The commands desc.xml declares beyond the status catalog. */
   private readonly commands: XmlDeclaredCommands;
+  /** The functions of the 2008–2011 receivers neither desc.xml nor Basic_Status names. */
+  private readonly undeclared: XmlUndeclaredFunctions;
   /** The ways a user write can take, asked in order — the first that serves the id takes it. */
   private readonly routes: readonly XmlWriteRoute[];
 
@@ -120,6 +123,8 @@ export class XmlDeviceController {
       applyCommand: (command, readBack) => this.applyCommand(command, readBack),
       dropWrite: (stateId, value, reason) => this.dropWrite(stateId, value, reason),
       markWritable: (stateId, write) => this.markWritable(stateId, write),
+      isWritable: stateId => this.createdStates.has(stateId) && !this.readOnlyStates.has(stateId),
+      dialect: () => this.dialect,
       descriptor: () => this.deviceDescriptor,
       declares: (element, path) => this.declares(element, path),
       hasCommandList: () => this.hasCommandList(),
@@ -129,12 +134,14 @@ export class XmlDeviceController {
     this.tuner = new XmlTuner(this.context);
     this.players = new XmlPlayerBlocks(this.context);
     this.commands = new XmlDeclaredCommands(this.context, () => this.zones);
+    this.undeclared = new XmlUndeclaredFunctions(this.context);
     const declared = this.commands.routes();
     this.routes = [
       {
         serves: stateId => this.readOnlyStates.has(stateId),
         write: (stateId, value) => this.dropWrite(stateId, value, "this device declares no write for it"),
       },
+      this.undeclared,
       // The main zone's remote and the menu go to the browse engine, which says what became of each write (a drop as
       // "unavailable", an operation it started as "unclear" — a menu step sent twice would act twice).
       {
@@ -258,7 +265,8 @@ export class XmlDeviceController {
     }
     // The device description — the classic generation's own enumeration of programs, sleep
     // steps, Adaptive DRC values and the declared write commands (2008–2017; the 2020 generation has none).
-    const descriptor = await this.probeDescriptor();
+    // What it leaves out on the 2008–2011 receivers comes from Yamaha's own app (`completeDescriptor`).
+    const descriptor = completeDescriptor(model, await this.probeDescriptor());
     this.commands.declare(descriptor);
     for (const element of descriptor.toneManualZones ?? []) {
       this.zoneForms.set(element, { ...this.zoneForms.get(element), toneManual: true });
@@ -300,6 +308,8 @@ export class XmlDeviceController {
         this.seedZone(zone, status);
       }
     }
+    // After the seed, which tells the dialect and which states the status itself carries.
+    await this.undeclared.setup(model, this.zones);
     // What each zone's source plays — after the seed, which tells the zone's input (D3).
     await this.players.refresh(this.zones);
     await this.setupInfo(model);
@@ -694,6 +704,7 @@ export class XmlDeviceController {
         await this.tuner.refresh();
       }
       await this.commands.refresh();
+      await this.undeclared.refresh();
       await this.players.refresh(this.zones);
       this.dropDetector.record(anyOk);
     } catch (e) {

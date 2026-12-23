@@ -830,5 +830,20 @@
   "explainEqualizerHigh": "Aumenta o riduce i toni alti.",
   "explainServerZone": "La zona di questo dispositivo il cui audio è riprodotto dai dispositivi collegati.",
   "explainSpeakers": "Attiva o disattiva i diffusori collegati a questa coppia di morsetti.",
-  "explainMonaural": "Riproduce i due canali stereo insieme come uno solo."
+  "explainMonaural": "Riproduce i due canali stereo insieme come uno solo.",
+  "auro3dMode": "Modalità di ascolto Auro-3D",
+  "descAuro3dMode": "Se l’audio viene riprodotto invariato, in surround o con i canali di altezza in Auro-3D.",
+  "auroMaticPreset": "Preimpostazione Auro-Matic",
+  "descAuroMaticPreset": "L’effetto ambiente che Auro-Matic crea aggiungendo i canali di altezza.",
+  "auroMaticStrength": "Intensità Auro-Matic",
+  "descAuroMaticStrength": "Con quanta intensità Auro-Matic miscela i canali di altezza.",
+  "labelAuro3d": "AURO-3D",
+  "labelAuroNative": "Invariato",
+  "labelAuroSurround": "Surround",
+  "labelAuroSmall": "Piccola",
+  "labelAuroMedium": "Media",
+  "labelAuroLarge": "Grande",
+  "labelAuroMovie": "Film",
+  "labelAuroSpeech": "Voce",
+  "labelPlayError12": "Motivo nel testo dell’errore"
 }

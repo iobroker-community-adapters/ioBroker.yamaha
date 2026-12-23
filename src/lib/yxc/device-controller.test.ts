@@ -2624,6 +2624,34 @@ describe("YxcDeviceController push signals", () => {
     expect(methods(s)).not.toContain("getPlayInfo");
   });
 
+  test("for code 12 the device is asked for its own words — an answer after the error is over is dropped", async () => {
+    const s = await started();
+    const id = "living.player.netPlayer.playErrorText";
+    let answer: (info: unknown) => void = () => undefined;
+    (s.client as unknown as Record<string, unknown>).getPlayErrorInfo = () =>
+      new Promise(resolve => {
+        answer = resolve;
+      });
+    const info = {
+      response_code: 0,
+      error: [{ type: "device_conflicted", title: "In use", description: "Another device plays." }],
+    };
+    s.fire.push?.({ netusb: { play_error: 12 } });
+    await flush();
+    expect(s.acks).toContainEqual({ id, value: "Reason Given by the Device" });
+    answer(info);
+    await flush();
+    expect(s.acks).toContainEqual({ id, value: "In use: Another device plays." });
+    s.fire.push?.({ netusb: { play_error: 12 } });
+    await flush();
+    s.fire.push?.({ netusb: { play_error: 0 } });
+    await flush();
+    s.acks.length = 0;
+    answer(info);
+    await flush();
+    expect(s.acks).toEqual([]);
+  });
+
   test("the error and message states start at 'none' and exist on a network player", async () => {
     const s = setup(features, ysp, {}, () => true, { gate: testGate() });
     await s.controller.start();

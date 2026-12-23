@@ -23,13 +23,32 @@ describe("detectDeviceType", () => {
   });
 
   test("soundbars", () => {
-    for (const model of ["YSP-1600", "YAS-408", "ATS-4080", "SRT-1500", "SR-B20A", "SR-C20A", "MusicCast BAR 400"]) {
+    for (const model of [
+      "YSP-1600",
+      "YAS-408",
+      "ATS-4080",
+      "SRT-1500",
+      "SR-B20A",
+      "SR-C20A",
+      "SR-X50A",
+      "YMS-4080",
+      "MusicCast BAR 400",
+    ]) {
       expect(detectDeviceType(model)).toBe("soundbar");
     }
   });
 
   test("wireless speakers — WXA/WXC amplifiers must not fall into the WX speaker bucket", () => {
-    for (const model of ["WX-030", "WX-051", "MusicCast 20", "MusicCast 50", "ISX-80", "NX-N500"]) {
+    for (const model of [
+      "WX-030",
+      "WX-051",
+      "MusicCast 20",
+      "MusicCast 50",
+      "ISX-80",
+      "NX-N500",
+      "NS-NSW100",
+      "TSX-N237",
+    ]) {
       expect(detectDeviceType(model)).toBe("speaker");
     }
     expect(detectDeviceType("WXA-50")).toBe("stereoReceiver");

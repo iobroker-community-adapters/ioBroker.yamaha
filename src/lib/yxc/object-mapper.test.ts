@@ -702,14 +702,37 @@ describe("the device's own lists are DECLARED, and the words it reports are alwa
     expect(freq?.max).toBeUndefined();
   });
 
-  test("a zone declaring surround_ai gets the read-only Surround:AI indicator under the YNCA id", () => {
+  test("a zone declaring surround_ai gets the Surround:AI switch under the YNCA id", () => {
     const objs = mapYxcToObjects({ zones: [{ id: "main", funcs: ["power", "surround_ai"], inputs: [] }], media: [] });
     const ai = objs.find(o => o.id === "sound.surroundAI");
-    expect(ai?.common.type).toBe("boolean");
-    expect(ai?.common.write).toBe(false);
+    expect(ai?.common).toMatchObject({ type: "boolean", role: "switch", write: true });
     expect(
       mapYxcToObjects({ zones: [{ id: "main", funcs: ["power"], inputs: [] }], media: [] }).map(o => o.id),
     ).not.toContain("sound.surroundAI");
+  });
+
+  test("a zone declaring the Auro-3D settings gets them with its own lists and range, another zone none", () => {
+    const caps = parseYxcFeatures({
+      zone: [
+        {
+          id: "main",
+          func_list: ["power", "auro_3d_listening_mode", "auro_matic_preset", "auro_matic_strength"],
+          auro_3d_listening_mode_list: ["native", "surround", "auro_3d"],
+          auro_matic_preset_list: ["small", "movie"],
+          range_step: [{ id: "auro_matic_strength", min: 0, max: 15, step: 1 }],
+        },
+        { id: "zone2", func_list: ["power"] },
+      ],
+    });
+    const objs = mapYxcToObjects(caps);
+    const common = (id: string): unknown => objs.find(o => o.id === id)?.common;
+    expect(common("sound.auro3dMode")).toMatchObject({
+      write: true,
+      states: { native: "native", surround: "surround", auro_3d: "auro_3d" },
+    });
+    expect(common("sound.auroMaticPreset")).toMatchObject({ states: { small: "small", movie: "movie" } });
+    expect(common("sound.auroMaticStrength")).toMatchObject({ role: "level", min: 0, max: 15, step: 1 });
+    expect(objs.filter(o => o.id.includes("zone2") && o.id.includes("auro"))).toEqual([]);
   });
 
   // `volume` carries the scale the device is CURRENTLY displaying — `actual_volume.value` is

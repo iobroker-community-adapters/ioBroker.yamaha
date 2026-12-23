@@ -60,7 +60,7 @@ describe("the device-wide MusicCast settings (coverage audit 2026-09-09)", () =>
       expect(byState.get(state)?.write, state).toBeDefined();
       expect(byState.get(state)?.common.write, state).toBe(true);
     }
-    for (const state of ["hdmi.out3", "hdmi.standbyThrough", "advanced.headphone", "hdmi.videoPreset"]) {
+    for (const state of ["hdmi.out3", "hdmi.standbyThrough", "advanced.headphone"]) {
       expect(byState.get(state)?.write, state).toBeUndefined();
       expect(byState.get(state)?.common.write, state).toBe(false);
     }
@@ -73,6 +73,16 @@ describe("the device-wide MusicCast settings (coverage audit 2026-09-09)", () =>
     expect(byState.get("hdmi.standbyThrough")?.listId).toBe("hdmi_standby_through_list");
     expect(byState.get("hdmi.videoPreset")?.countId).toBe("video_preset_num");
     expect(byState.get("hdmi.videoPreset")?.fromStatus(3)).toBe(3);
+  });
+
+  test("the video preset is set within the declared count", async () => {
+    const preset = YXC_SYSTEM_CATALOG.find(entry => entry.state === "hdmi.videoPreset")!;
+    const { client, calls } = recordingClient();
+    await systemWrite(preset, "4", { systemCounts: { video_preset_num: 6 } }).run?.(client);
+    expect(calls).toEqual([{ method: "setVideoPreset", args: [4] }]);
+    expect(systemWrite(preset, 7, { systemCounts: { video_preset_num: 6 } })).toEqual({
+      dropped: "7 is outside the declared range 1…6",
+    });
   });
 });
 
@@ -166,6 +176,7 @@ describe("every system-catalog entry converts and writes what it claims", () => 
     "advanced.autoPowerStandby": { value: 1, method: "setAutoPowerStandby", args: [true] },
     "hdmi.out1": { value: false, method: "setHdmiOut1", args: [false] },
     "hdmi.out2": { value: "on", method: "setHdmiOut2", args: [true] },
+    "hdmi.videoPreset": { value: 3, method: "setVideoPreset", args: [3] },
     "multiroom.party": { value: 0, method: "setPartyMode", args: [false] },
     "advanced.displayBrightness": { value: -1, method: "setDimmer", args: [-1] },
     "advanced.speakers.pattern": { value: "Pattern 2", method: "setSpeakerPattern", args: [2] },

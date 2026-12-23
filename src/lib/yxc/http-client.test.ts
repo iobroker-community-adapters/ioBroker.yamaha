@@ -83,6 +83,24 @@ describe("YamahaYxcClient URL construction", () => {
     expect(last()).toBe("/cd/setPlayback?playback=play");
   });
 
+  test("the setters only Yamaha's own app names (app analysis 2026-12-23)", async () => {
+    const { client, last } = capture();
+    await client.setSurroundAI(true, "main");
+    expect(last()).toBe("/main/setSurroundAI?enable=true");
+    await client.setContentsDisplay(false, "zone2");
+    expect(last()).toBe("/zone2/setContentsDisplay?enable=false");
+    await client.setAuro3dListeningMode("native", "main");
+    expect(last()).toBe("/main/setAuro3dListeningMode?mode=native");
+    await client.setAuroMaticPreset("movie", "main");
+    expect(last()).toBe("/main/setAuroMaticPreset?type=movie");
+    await client.setAuroMaticStrength(12, "main");
+    expect(last()).toBe("/main/setAuroMaticStrength?strength=12");
+    await client.setVideoPreset(3);
+    expect(last()).toBe("/system/setVideoPreset?num=3");
+    await client.getPlayErrorInfo();
+    expect(last()).toBe("/netusb/getPlayErrorInfo");
+  });
+
   test("defaults an unspecified zone to main (getZone semantics)", async () => {
     const { client, last } = capture();
     await client.getStatus("");
@@ -151,6 +169,27 @@ describe("YamahaYxcClient real transport", () => {
   });
 
   // Fleet suite D21 (2026-10-22): calls 2.6 s after a 429 with retry-after 60 — the host is held, nothing goes out.
+  // A receiver with Auro-3D leaves out the comma in front of the block; the MusicCast app repairs exactly that.
+  test("an answer without the comma before auro_3d is read; any other broken answer stays an error", async () => {
+    let body = '{"response_code":0,"tone_control":{"bass":2}"auro_3d":{"listening_mode":"native"}}';
+    const server = createServer((_req, res) => res.end(body));
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const { port } = server.address() as AddressInfo;
+    try {
+      const client = new YamahaYxcClient(`127.0.0.1:${port}`);
+      expect(await client.getStatus("main")).toEqual({
+        response_code: 0,
+        tone_control: { bass: 2 },
+        auro_3d: { listening_mode: "native" },
+      });
+      body = '{"response_code":0,"tone_control":{"bass":2}"other":1}';
+      await expect(client.getStatus("main")).rejects.toThrow(SyntaxError);
+    } finally {
+      server.close();
+    }
+  });
+
   test("a host that answered 429 gets no further call before its retry-after", async () => {
     let calls = 0;
     const server = createServer((_req, res) => {
@@ -348,12 +387,13 @@ describe("YamahaYxcClient player and tuner commands", () => {
 
   // getListInfo may take up to 30 s and blocks every other command meanwhile (YXC Basic Rev 1.10
   // §13.1.6); cut at 4 s it counted as "no answer" (audit 2026-09-24, C26).
-  test("a list request gets 30 s, every other request 4 s", () => {
+  test("a list and the name texts get 30 s, every other request 6 s", () => {
     expect(requestTimeoutFor("/netusb/getListInfo?input=usb&index=0&size=8")).toBe(30_000);
-    expect(requestTimeoutFor("/main/getStatus")).toBe(4000);
+    expect(requestTimeoutFor("/system/getNameText")).toBe(30_000);
+    expect(requestTimeoutFor("/main/getStatus")).toBe(6000);
   });
 
-  test("a list answer that takes longer than 4 s still arrives", { timeout: 15_000 }, async () => {
+  test("a list answer that takes longer than an ordinary request may still arrives", { timeout: 15_000 }, async () => {
     const server = createServer((_req, res) => {
       setTimeout(() => {
         res.setHeader("Content-Type", "application/json");

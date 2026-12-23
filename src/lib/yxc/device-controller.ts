@@ -39,6 +39,8 @@ import {
   mediaToRefresh,
   netusbListsToRefresh,
   netusbNotice,
+  PLAY_ERROR_ASK_DEVICE,
+  playErrorInfoText,
   pushSignals,
   zonesToRefresh,
   type NetusbNotice,
@@ -355,6 +357,8 @@ export class YxcDeviceController {
 
   /** The menu driver, for a re-read when the device announces a list change. */
   private browseDriver: YxcBrowseDriver | undefined;
+  /** The playback error the network player reported last (0 = none). */
+  private playError = 0;
   /** The favourite this adapter recalled last, so the device's verdict on it can be told apart. */
   private lastPresetRecall: { num: number; at: number } | undefined;
   /**
@@ -1405,6 +1409,10 @@ export class YxcDeviceController {
         "player.netPlayer.playErrorText",
         (notice.playErrorCodes ?? []).map(code => NETUSB_PLAY_ERRORS[code] ?? String(code)).join(", "),
       );
+      this.playError = notice.playError;
+      if (notice.playError === PLAY_ERROR_ASK_DEVICE) {
+        void this.explainPlayError();
+      }
     }
     if (notice.playMessage !== undefined) {
       this.emit("player.netPlayer.playMessage", notice.playMessage);
@@ -1421,6 +1429,21 @@ export class YxcDeviceController {
       this.deps.log.warn(`${this.deviceId}: favourite ${control.num} could not be recalled (${control.result})`);
     } else {
       this.deps.log.debug(`${this.deviceId}: preset ${control.type} ${control.num}: ${control.result}`);
+    }
+  }
+
+  /**
+   * The device's own words for a playback error only it can explain. Not awaited by the push that reported it; an
+   * answer that comes after the error is over is dropped.
+   */
+  private async explainPlayError(): Promise<void> {
+    try {
+      const text = playErrorInfoText(await this.deps.client.getPlayErrorInfo());
+      if (text !== undefined && this.playError === PLAY_ERROR_ASK_DEVICE) {
+        this.emit("player.netPlayer.playErrorText", text);
+      }
+    } catch (e) {
+      this.deps.log.debug(`${this.deviceId}: getPlayErrorInfo failed: ${errText(e)}`);
     }
   }
 

@@ -161,6 +161,34 @@ export interface NetusbNotice {
   presetControl?: { type: string; num: number; result: string };
 }
 
+/** The playback error whose text only the device knows — it is asked for with `getPlayErrorInfo` (MusicCast app 7.01). */
+export const PLAY_ERROR_ASK_DEVICE = 12;
+
+/**
+ * The device's own words for a playback error of code 12: `{ error: [{ type, title, description }] }`, each entry as
+ * "title: description" (the MusicCast app shows the two as heading and text).
+ *
+ * @param info the getPlayErrorInfo response (untrusted)
+ * @returns the text, or undefined when the answer carries none
+ */
+export function playErrorInfoText(info: unknown): string | undefined {
+  const errors = (info as { error?: unknown } | null)?.error;
+  if (!Array.isArray(errors)) {
+    return undefined;
+  }
+  const text = errors
+    .map(entry => {
+      const { title, description } = (entry ?? {}) as { title?: unknown; description?: unknown };
+      return [title, description]
+        .filter((part): part is string => typeof part === "string" && part.trim().length > 0)
+        .map(part => part.trim())
+        .join(": ");
+    })
+    .filter(part => part.length > 0)
+    .join("; ");
+  return text.length > 0 ? text : undefined;
+}
+
 /**
  * The network player's own report in a push: the playback error and message and the result of a
  * preset operation — carried by the event and nowhere else (audit 2026-09-24, C18).

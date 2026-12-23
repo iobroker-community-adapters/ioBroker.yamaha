@@ -830,5 +830,20 @@
   "explainEqualizerHigh": "Підсилює або послаблює високі тони.",
   "explainServerZone": "Зона цього пристрою, звук якої відтворюють пов'язані пристрої.",
   "explainSpeakers": "Вмикає або вимикає динаміки на цій парі клем.",
-  "explainMonaural": "Відтворює обидва стереоканали разом як один."
+  "explainMonaural": "Відтворює обидва стереоканали разом як один.",
+  "auro3dMode": "Режим прослуховування Auro-3D",
+  "descAuro3dMode": "Чи відтворюється звук без змін, як об’ємний чи з каналами висоти в Auro-3D.",
+  "auroMaticPreset": "Передустановка Auro-Matic",
+  "descAuroMaticPreset": "Ефект приміщення, який Auro-Matic створює, додаючи канали висоти.",
+  "auroMaticStrength": "Інтенсивність Auro-Matic",
+  "descAuroMaticStrength": "Наскільки сильно Auro-Matic підмішує канали висоти.",
+  "labelAuro3d": "AURO-3D",
+  "labelAuroNative": "Без змін",
+  "labelAuroSurround": "Об’ємний звук",
+  "labelAuroSmall": "Мале",
+  "labelAuroMedium": "Середнє",
+  "labelAuroLarge": "Велике",
+  "labelAuroMovie": "Фільм",
+  "labelAuroSpeech": "Мовлення",
+  "labelPlayError12": "Причина в тексті помилки"
 }

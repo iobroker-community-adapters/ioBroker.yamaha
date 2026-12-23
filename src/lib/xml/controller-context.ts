@@ -2,7 +2,7 @@ import type { ControllerDepsBase } from "../controller";
 import type { CommandPriority } from "../lifecycle/command-gate";
 import type { WriteOutcome } from "../lifecycle/multi-transport-handle";
 import type { XmlCommand } from "./command-mapper";
-import type { BasicStatus, XmlDescriptor, XmlSystemConfig } from "./protocol";
+import type { BasicStatus, XmlDescriptor, XmlDialect, XmlSystemConfig } from "./protocol";
 import type { XmlZone } from "./zones";
 
 /** The subset of the XML client the controller uses (so tests can inject a fake). */
@@ -88,6 +88,15 @@ export interface XmlControllerContext {
    * @param write whether it is writable
    */
   markWritable(stateId: string, write?: boolean): void;
+  /**
+   * Whether a state is built and takes writes.
+   *
+   * @param stateId the state id
+   * @returns true when both hold
+   */
+  isWritable(stateId: string): boolean;
+  /** @returns the spelling the device answers its amplifier block with, undefined before it answered one */
+  dialect(): XmlDialect | undefined;
   /** @returns the device description read on this connection (empty lists where the device declares none) */
   descriptor(): XmlDescriptor;
   /**
