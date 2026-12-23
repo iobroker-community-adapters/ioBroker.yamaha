@@ -18,7 +18,7 @@ Funktionalität (voller MusicCast-Reichtum). Vorbild-Adapter (Multi-Transport): 
 - **YNCA** (Text `@SUBUNIT:FUNC=VAL`, TCP :50000) — Steuer-Basis aller Netz-AVRs 2010–2020. In Node
   **keine reife Lib** → **TS-Eigenbau**, Python-`ynca` als Protokoll-Spec. Nur **1** Verbindung/Gerät.
 - **YXC / MusicCast** (JSON-HTTP + UDP-Push :41100) — MusicCast-Geräteklasse + Reichtum
-  (Medien/Tuner/CD/Multiroom), via `yamaha-yxc-nodejs`. Re-Subscribe-Keepalive Pflicht (der musiccast-Bug).
+  (Medien/Tuner/CD/Multiroom), über den eigenen `yxc/http-client.ts`. Re-Subscribe-Keepalive Pflicht (der musiccast-Bug).
 - **XML-Schreibbarkeit kommt aus desc.xml:** wo die Gerätebeschreibung eine Befehlsliste deklariert, ist ein Datenpunkt
   genau dort schreibbar, wo sie einen seiner `putPaths` für die Zone deklariert, mit den dort deklarierten Grenzen
   (`descriptorPuts`); ohne Beschreibung (2020er Generation) gilt die Katalogregel. **Was die Receiver von 2008 bis 2011
@@ -32,7 +32,7 @@ Funktionalität (voller MusicCast-Reichtum). Vorbild-Adapter (Multi-Transport): 
   heißen; Gerätewörter (Eingänge, Szenentitel, DSP-Programme, Marken) behalten ihren Text mit Begründung in
   `test/readable-values.json`, und ein Listenwert, den das Gerät gerade nicht meldet, ist `null`, nie `""`.
 - **XML/YNC** (`<YAMAHA_AV>`, HTTP :80) — Steuer-API der Geräte vor ~2010; **dritter, gleichberechtigter
-  Transport** (Fallback, wenn weder YNCA noch YXC antworten).
+  Transport**, bei jedem Gerät neben YNCA und YXC versucht.
 - YNCA + YXC laufen auf einem MusicCast-AVR **parallel** (kein Konflikt) — pro Gerät/Fähigkeit geroutet.
 - **Zeichensatz:** Gerätetext wird als BYTES gesammelt und EINMAL dekodiert (`util.ts` `decodeDeviceText`: strikt
   UTF-8, sonst Latin-1) — YNCA je Zeile, HTTP je Antwortkörper; nie je Paket, sonst zerbricht ein Umlaut an der
@@ -167,10 +167,10 @@ Transport laut Zensus); `lib/catalog/object-tree-coordinator.ts` berechnet darau
 einmal, jeder Write an den Owner. Ein Owner ohne eigene Werteliste leiht nur eine mit SEINEN Schlüsseln (`lentStates`:
 gleicher Werttyp, bei Text gleicher Wortschatz oder das belegte Wörterbuch). **Die Zuständigkeit wird EINMAL bestimmt und
 gespeichert, nie aus den gerade verbundenen Protokollen neu berechnet** (krobi 2026-10-02, Abschnitt „Einlesen und
-Eingelesen“ unten). **Wiederkehrende Antworten werden pro Gerät gemerkt** (`lib/lifecycle/probe-memory.ts`, gehalten in
+Eingelesen“ oben). **Wiederkehrende Antworten werden pro Gerät gemerkt** (`lib/lifecycle/probe-memory.ts`, gehalten in
 `main.ts` neben dem Subunit-Cache, PERSISTIERT im Fähigkeitsprofil in `profiles.json` im Datenordner der Instanz
 (über den Flotten-Master `lib/data-file.ts`, nie im `native`) —
-s. „Schnellstart" unten): YXC-`getFeatures`/Modell
+s. `.claude/dev-history.md`): YXC-`getFeatures`/Modell
 und die XML-Browse-Quellen-Probe sind über die Gerätelaufzeit konstant — ein Reconnect fragt sie nicht
 erneut; **vom Nutzer umbenennbare Namen** (MusicCast-`getNameText`, XML-Eingangs-/Szenen-/Zonennamen) werden
 dagegen bei JEDER Verbindung frisch gelesen, das Gedächtnis ist nur Rückfall (`ProbeMemory.refresh`). Der YNCA-Subunit-Cache prüft die Identität jetzt ZUERST (2 Abrufe Modell+Firmware, ~0,2 s) und
@@ -277,7 +277,7 @@ sät die Standard-Silhouette schon beim Anlegen — aber nur wenn noch KEINE ges
 fiele eine Soundbar bei jedem Start bis zum ersten Modell-Report auf den Receiver zurück.
 **Seit 2.10.0** sind die Silhouetten Piktogramme nach Flotten-Rezept (`currentColor`, nur
 path/circle), und `ensureDeviceHeader` HEILT ein Icon, das keines der fünf aktuellen ist, aus
-dem im Profil gemerkten Modell — Details im Abschnitt „Audit 2026-09-15 (v2.10.0)".
+dem im Profil gemerkten Modell — Details in `.claude/dev-history.md`, „Audit 2026-09-15 (v2.10.0)“.
 **Anzeigename am Device-Objekt** (`updateDeviceLabel` + `pure-helpers.nextDeviceLabel`): der
 Migrationspfad taufte das Gerät auf seine IP (der Alt-Adapter kannte nichts anderes); die Objekt-ID
 trägt seit 3.0.0 Modell und Seriennummer (Abschnitt „Geräte-ID“), nie den Namen. Deshalb wird NUR
@@ -291,7 +291,7 @@ Tabelleneintrag (die Zeile trägt die gespeicherte `id`, Abschnitt „Geräte-ID
 abgelehnt) mit THEME-FESTEN Farben — nie `currentColor` (rendert als `<img>` schwarz, unsichtbar
 im Dunkel-Modus; der Alt-Fehler). Bis 2.9.2 dunkle Striche plus helle via Medien-Abfrage im SVG;
 **seit 2.10.0 EINE feste Farbe `#78869a`** ohne `<style>`, weil die Media-Query dem OS folgt, nicht
-dem Admin-Theme (Abschnitt „Audit 2026-09-15").
+dem Admin-Theme (`.claude/dev-history.md`, „Audit 2026-09-15“).
 YXC-HTTP über den eigenen `yxc/http-client.ts`
 (keine externe Lib; die Command-URLs sind unit-verifiziert). **Jede YXC-Anfrage trägt die Kopfzeilen
 `X-AppName`/`X-AppPort` (`YXC_SUBSCRIPTION_HEADERS`) — DAS ist die UDP-Push-Anmeldung; ohne sie sendet kein
@@ -622,10 +622,7 @@ Titel = die Warnung, Text je Sprache ≤ 200 Zeichen mit einem Beispiel alt → 
 
 ## Design-Entscheidungen (belegt, nicht wieder aufmachen)
 
-- **Objektbaum = sauberer Neuschnitt** (Greenfield), yamaha-Nutzer per one-shot-Migration; musiccast-Nutzer
-  nicht migrierbar (fremder Namensraum) → freiwilliger Umstieg + Doku.
 - **Manifest bleibt auf der released Version** — den Bump macht `npm run release`.
-- **Sentry seit v1.5.0** auf krobis eigenem power-dreams-Projekt (de.sentry.io, EU) — dieselbe DSN wie die übrigen Adapter, NICHT der geerbte community-DSN (der wurde bei der Übernahme entfernt). Details: Memory `reference_sentry_integration`.
 - **Ersatzweg mit `next` — nur für den Auro-3D-Hörmodus (`sound.auro3dMode`) und das Auro-Matic-Preset (`sound.auroMaticPreset`),
   für keinen anderen Befehl** (krobi 2026-12-23): Der Adapter schickt zuerst den gewählten Wert. Lehnt der Receiver ihn ab, obwohl er
   ihn selbst in seiner Liste führt, schaltet der Adapter mit `next` weiter, bis der Status den Wert meldet, höchstens einmal durch die
