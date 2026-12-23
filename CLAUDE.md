@@ -626,10 +626,6 @@ Titel = die Warnung, Text je Sprache ≤ 200 Zeichen mit einem Beispiel alt → 
   nicht migrierbar (fremder Namensraum) → freiwilliger Umstieg + Doku.
 - **Manifest bleibt auf der released Version** — den Bump macht `npm run release`.
 - **Sentry seit v1.5.0** auf krobis eigenem power-dreams-Projekt (de.sentry.io, EU) — dieselbe DSN wie die übrigen Adapter, NICHT der geerbte community-DSN (der wurde bei der Übernahme entfernt). Details: Memory `reference_sentry_integration`.
-- **Bei MusicCast-Befehlen gilt die Yamaha-App** (krobi 2026-12-23): Schreibt ein fremdes Projekt einen Befehl anders als Yamahas
-  App „MusicCast Controller“, bleibt es bei dem der App. Bekannte Abweichungen (gelesen gegen App 7.01):
-  `setAuroMaticPreset?type=` (adorobis/ha-musiccast-extras und `pyamaha-yec` 0.7.0: `preset=`), `setAuroMaticStrength?strength=`
-  (ha-musiccast-extras: `value=`), `setSurroundDecoderType` (`pyamaha-yec`: `setSurrDecoderType`).
 - **Ersatzweg mit `next` — nur für den Auro-3D-Hörmodus (`sound.auro3dMode`) und das Auro-Matic-Preset (`sound.auroMaticPreset`),
   für keinen anderen Befehl** (krobi 2026-12-23): Der Adapter schickt zuerst den gewählten Wert. Lehnt der Receiver ihn ab, obwohl er
   ihn selbst in seiner Liste führt, schaltet der Adapter mit `next` weiter, bis der Status den Wert meldet, höchstens einmal durch die
