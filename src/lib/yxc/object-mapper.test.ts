@@ -496,6 +496,11 @@ describe("mapYxcToObjects tree hygiene", () => {
         "clock.format",
       ].filter(id => ids.includes(id)),
     );
+    // The device's own texts: `text`, never the fallback role `state`. No inventory device has an alarm clock.
+    const roles = Object.fromEntries(withClock.map(o => [o.id, o.common.role]));
+    for (const id of ["playbackType", "resumeInput", "presetType", "presetInput", "presetName", "presetBand"]) {
+      expect(roles[`clock.alarm.oneday.${id}`], id).toBe("text");
+    }
     // The one-day-only ISX gets no weekly day channels.
     expect(ids).not.toContain("clock.alarm.monday");
     expect(mapYxcToObjects(parseYxcFeatures(rxA2070)).map(o => o.id)).not.toContain("clock");

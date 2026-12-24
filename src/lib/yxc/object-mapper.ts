@@ -1042,15 +1042,15 @@ function clockObjects(capabilities: YxcCapabilities): ObjectDef[] {
     detail("enable", tName("enabled"), "boolean", "switch", true);
     detail("time", tName("alarmTime"), "string", "text", true);
     detail("beep", tName("beep"), "boolean", "switch", true);
-    detail("playbackType", tName("playbackType"), "string", "state");
-    detail("resumeInput", tName("resumeInput"), "string", "state");
-    detail("presetType", tName("presetType"), "string", "state");
+    detail("playbackType", tName("playbackType"), "string", "text");
+    detail("resumeInput", tName("resumeInput"), "string", "text");
+    detail("presetType", tName("presetType"), "string", "text");
     detail("presetNumber", tName("presetNumber"), "number", "value");
     // YXC Basic §9.1: `preset.netusb_info` (input, text) and `preset.tuner_info` (band, frequency in kHz)
     // (audit 2026-09-29, C34).
-    detail("presetInput", tName("presetSource"), "string", "state");
+    detail("presetInput", tName("presetSource"), "string", "text");
     detail("presetName", tName("presetName"), "string", "text");
-    detail("presetBand", tName("presetBand"), "string", "state");
+    detail("presetBand", tName("presetBand"), "string", "text");
     objects.push({
       id: `clock.alarm.${channel}.presetFrequency`,
       type: "state",
