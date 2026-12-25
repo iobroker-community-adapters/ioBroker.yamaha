@@ -2324,6 +2324,7 @@
         "9": "Genre restricted by the streaming account",
         "10": "Application restricted by the streaming account",
         "11": "Intent restricted by the streaming account",
+        "12": "Reason in the error text",
         "100": "Several errors"
       }
     },
@@ -10036,9 +10037,9 @@
     "type": "state",
     "common": {
       "type": "boolean",
-      "role": "indicator",
+      "role": "switch",
       "read": true,
-      "write": false,
+      "write": true,
       "name": {
         "en": "Zone 2 Contents display",
         "de": "Zone 2 Inhaltsanzeige",
@@ -13473,6 +13474,7 @@
         "9": "Genre restricted by the streaming account",
         "10": "Application restricted by the streaming account",
         "11": "Intent restricted by the streaming account",
+        "12": "Reason in the error text",
         "100": "Several errors"
       }
     },
@@ -15453,9 +15455,9 @@
     "type": "state",
     "common": {
       "type": "boolean",
-      "role": "indicator",
+      "role": "switch",
       "read": true,
-      "write": false,
+      "write": true,
       "name": {
         "en": "Contents display",
         "de": "Inhaltsanzeige",
@@ -17583,6 +17585,66 @@
     },
     "_id": "yamaha.0.rx-v3900-e483"
   },
+  "yamaha.0.rx-v3900-e483.hdmi": {
+    "type": "channel",
+    "common": {
+      "name": {
+        "en": "HDMI",
+        "de": "HDMI",
+        "ru": "HDMI",
+        "pt": "HDMI",
+        "nl": "HDMI",
+        "fr": "HDMI",
+        "it": "HDMI",
+        "es": "HDMI",
+        "pl": "HDMI",
+        "uk": "HDMI",
+        "zh-cn": "HDMI"
+      }
+    },
+    "native": {},
+    "_id": "yamaha.0.rx-v3900-e483.hdmi"
+  },
+  "yamaha.0.rx-v3900-e483.hdmi.videoPreset": {
+    "type": "state",
+    "common": {
+      "type": "number",
+      "role": "level",
+      "read": true,
+      "write": true,
+      "name": {
+        "en": "HDMI video preset",
+        "de": "HDMI-Video-Voreinstellung",
+        "ru": "Пресет видео HDMI",
+        "pt": "Predefinição de vídeo HDMI",
+        "nl": "HDMI-videovoorinstelling",
+        "fr": "Préréglage vidéo HDMI",
+        "it": "Preset video HDMI",
+        "es": "Preajuste de vídeo HDMI",
+        "pl": "Ustawienie wstępne wideo HDMI",
+        "uk": "Пресет відео HDMI",
+        "zh-cn": "HDMI 视频预设"
+      },
+      "desc": {
+        "en": "Which of the stored video-processing presets is in use.",
+        "de": "Welche der gespeicherten Videoverarbeitungs-Voreinstellungen in Gebrauch ist.",
+        "ru": "Какой из сохранённых пресетов видеообработки используется.",
+        "pt": "Qual das predefinições de processamento de vídeo guardadas está em uso.",
+        "nl": "Welke van de opgeslagen videoverwerkingsvoorinstellingen in gebruik is.",
+        "fr": "Lequel des préréglages de traitement vidéo enregistrés est utilisé.",
+        "it": "Quale dei preset di elaborazione video memorizzati è in uso.",
+        "es": "Cuál de los preajustes de procesado de vídeo guardados está en uso.",
+        "pl": "Które z zapisanych ustawień wstępnych przetwarzania wideo jest używane.",
+        "uk": "Який із збережених пресетів відеообробки використовується.",
+        "zh-cn": "当前使用的是哪个已存视频处理预设。"
+      },
+      "min": 1,
+      "max": 6,
+      "step": 1
+    },
+    "native": {},
+    "_id": "yamaha.0.rx-v3900-e483.hdmi.videoPreset"
+  },
   "yamaha.0.rx-v3900-e483.info": {
     "type": "channel",
     "common": {
@@ -19037,6 +19099,158 @@
     "native": {},
     "_id": "yamaha.0.rx-v3900-e483.sound"
   },
+  "yamaha.0.rx-v3900-e483.sound.adaptiveDrc": {
+    "type": "state",
+    "common": {
+      "type": "boolean",
+      "role": "switch",
+      "read": true,
+      "write": true,
+      "name": {
+        "en": "Adaptive DRC",
+        "de": "Adaptive DRC",
+        "ru": "Адаптивный DRC",
+        "pt": "DRC adaptativo",
+        "nl": "Adaptieve DRC",
+        "fr": "DRC adaptatif",
+        "it": "DRC adattivo",
+        "es": "DRC adaptativo",
+        "pl": "Adaptacyjny DRC",
+        "uk": "Адаптивний DRC",
+        "zh-cn": "自适应 DRC"
+      },
+      "desc": {
+        "en": "Evens out loud and quiet passages, useful at low volume.",
+        "de": "Gleicht laute und leise Stellen an — nützlich bei geringer Lautstärke.",
+        "ru": "Выравнивает громкие и тихие места — полезно на малой громкости.",
+        "pt": "Nivela passagens altas e baixas, útil com volume baixo.",
+        "nl": "Egaliseert luide en zachte passages, handig bij laag volume.",
+        "fr": "Égalise les passages forts et faibles, utile à bas volume.",
+        "it": "Livella i passaggi forti e deboli, utile a basso volume.",
+        "es": "Nivela los pasajes fuertes y suaves, útil a bajo volumen.",
+        "pl": "Wyrównuje głośne i ciche fragmenty, przydatne przy małej głośności.",
+        "uk": "Вирівнює гучні й тихі місця — корисно на малій гучності.",
+        "zh-cn": "平衡强弱段落，低音量时尤其有用。"
+      }
+    },
+    "native": {},
+    "_id": "yamaha.0.rx-v3900-e483.sound.adaptiveDrc"
+  },
+  "yamaha.0.rx-v3900-e483.sound.bass": {
+    "type": "state",
+    "common": {
+      "type": "number",
+      "role": "level.bass",
+      "read": true,
+      "write": true,
+      "unit": "dB",
+      "min": -6,
+      "max": 6,
+      "step": 0.5,
+      "name": {
+        "en": "Bass",
+        "de": "Bässe",
+        "ru": "Низкие частоты",
+        "pt": "Graves",
+        "nl": "Lage tonen",
+        "fr": "Graves",
+        "it": "Bassi",
+        "es": "Graves",
+        "pl": "Tony niskie",
+        "uk": "Низькі частоти",
+        "zh-cn": "低音"
+      },
+      "desc": {
+        "en": "Tone control for the low frequencies: decibels where the unit says so, while MusicCast counts the same range in half decibels.",
+        "de": "Klangregelung für die tiefen Töne: Dezibel, wo die Einheit es sagt — MusicCast zählt denselben Bereich in halben Dezibel.",
+        "ru": "Регулировка тембра низких частот: децибелы там, где указана единица, а MusicCast считает тот же диапазон полудецибелами.",
+        "pt": "Controlo de tom para as frequências graves: decibéis onde a unidade o diz, enquanto o MusicCast conta a mesma gama em meios decibéis.",
+        "nl": "Toonregeling voor de lage tonen: decibel waar de eenheid dat zegt, terwijl MusicCast hetzelfde bereik in halve decibel telt.",
+        "fr": "Réglage de tonalité des graves : en décibels quand l'unité l'indique, tandis que MusicCast compte la même plage en demi-décibels.",
+        "it": "Regolazione dei toni bassi: decibel dove l'unità lo dice, mentre MusicCast conta lo stesso intervallo in mezzi decibel.",
+        "es": "Control de tono para los graves: decibelios cuando la unidad lo indica, mientras MusicCast cuenta el mismo rango en medios decibelios.",
+        "pl": "Regulacja tonów niskich: decybele tam, gdzie podaje jednostka, a MusicCast liczy ten sam zakres w połówkach decybela.",
+        "uk": "Регулювання тембру низьких частот: децибели там, де вказано одиницю, а MusicCast рахує той самий діапазон півдецибелами.",
+        "zh-cn": "低频音调调节：标有单位时为分贝，而 MusicCast 用半分贝计同一范围。"
+      }
+    },
+    "native": {},
+    "_id": "yamaha.0.rx-v3900-e483.sound.bass"
+  },
+  "yamaha.0.rx-v3900-e483.sound.cinemaDsp3d": {
+    "type": "state",
+    "common": {
+      "type": "boolean",
+      "role": "switch",
+      "read": true,
+      "write": true,
+      "name": {
+        "en": "CINEMA DSP 3D",
+        "de": "CINEMA DSP 3D",
+        "ru": "CINEMA DSP 3D",
+        "pt": "CINEMA DSP 3D",
+        "nl": "CINEMA DSP 3D",
+        "fr": "CINEMA DSP 3D",
+        "it": "CINEMA DSP 3D",
+        "es": "CINEMA DSP 3D",
+        "pl": "CINEMA DSP 3D",
+        "uk": "CINEMA DSP 3D",
+        "zh-cn": "CINEMA DSP 3D"
+      },
+      "desc": {
+        "en": "Adds height to the surround field for a taller sound stage.",
+        "de": "Erweitert das Klangfeld nach oben, für eine höhere Bühne.",
+        "ru": "Добавляет высоту звуковому полю — сцена становится выше.",
+        "pt": "Acrescenta altura ao campo sonoro, para um palco mais alto.",
+        "nl": "Voegt hoogte toe aan het klankbeeld, voor een hoger podium.",
+        "fr": "Ajoute de la hauteur au champ sonore, pour une scène plus haute.",
+        "it": "Aggiunge altezza al campo sonoro, per un palco più alto.",
+        "es": "Añade altura al campo sonoro, para un escenario más alto.",
+        "pl": "Dodaje wysokości scenie dźwiękowej.",
+        "uk": "Додає висоти звуковому полю — сцена стає вищою.",
+        "zh-cn": "为环绕声场增加高度，营造更高的声场。"
+      }
+    },
+    "native": {},
+    "_id": "yamaha.0.rx-v3900-e483.sound.cinemaDsp3d"
+  },
+  "yamaha.0.rx-v3900-e483.sound.pureDirect": {
+    "type": "state",
+    "common": {
+      "type": "boolean",
+      "role": "switch",
+      "read": true,
+      "write": true,
+      "name": {
+        "en": "Pure Direct",
+        "de": "Pure Direct",
+        "ru": "Pure Direct",
+        "pt": "Pure Direct",
+        "nl": "Pure Direct",
+        "fr": "Pure Direct",
+        "it": "Pure Direct",
+        "es": "Pure Direct",
+        "pl": "Pure Direct",
+        "uk": "Pure Direct",
+        "zh-cn": "纯直通"
+      },
+      "desc": {
+        "en": "Shuts off display and tone circuits for the shortest signal path.",
+        "de": "Schaltet Anzeige und Klangregelung ab, für den kürzesten Signalweg.",
+        "ru": "Отключает дисплей и тембр для кратчайшего пути сигнала.",
+        "pt": "Desliga o visor e os circuitos de tom para o caminho de sinal mais curto.",
+        "nl": "Schakelt display en toonregeling uit voor het kortste signaalpad.",
+        "fr": "Coupe l'afficheur et la tonalité pour le trajet de signal le plus court.",
+        "it": "Spegne display e controlli di tono per il percorso di segnale più corto.",
+        "es": "Apaga la pantalla y los controles de tono para la ruta de señal más corta.",
+        "pl": "Wyłącza wyświetlacz i barwę dla najkrótszej ścieżki sygnału.",
+        "uk": "Вимикає дисплей і тембр для найкоротшого шляху сигналу.",
+        "zh-cn": "关闭显示与音调电路，走最短信号路径。"
+      }
+    },
+    "native": {},
+    "_id": "yamaha.0.rx-v3900-e483.sound.pureDirect"
+  },
   "yamaha.0.rx-v3900-e483.sound.straight": {
     "type": "state",
     "common": {
@@ -19074,6 +19288,47 @@
     "native": {},
     "_id": "yamaha.0.rx-v3900-e483.sound.straight"
   },
+  "yamaha.0.rx-v3900-e483.sound.treble": {
+    "type": "state",
+    "common": {
+      "type": "number",
+      "role": "level.treble",
+      "read": true,
+      "write": true,
+      "unit": "dB",
+      "min": -6,
+      "max": 6,
+      "step": 0.5,
+      "name": {
+        "en": "Treble",
+        "de": "Höhen",
+        "ru": "Высокие частоты",
+        "pt": "Agudos",
+        "nl": "Hoge tonen",
+        "fr": "Aigus",
+        "it": "Alti",
+        "es": "Agudos",
+        "pl": "Tony wysokie",
+        "uk": "Високі частоти",
+        "zh-cn": "高音"
+      },
+      "desc": {
+        "en": "Tone control for the high frequencies: decibels where the unit says so, while MusicCast counts the same range in half decibels.",
+        "de": "Klangregelung für die hohen Töne: Dezibel, wo die Einheit es sagt — MusicCast zählt denselben Bereich in halben Dezibel.",
+        "ru": "Регулировка тембра высоких частот: децибелы там, где указана единица, а MusicCast считает тот же диапазон полудецибелами.",
+        "pt": "Controlo de tom para as frequências agudas: decibéis onde a unidade o diz, enquanto o MusicCast conta a mesma gama em meios decibéis.",
+        "nl": "Toonregeling voor de hoge tonen: decibel waar de eenheid dat zegt, terwijl MusicCast hetzelfde bereik in halve decibel telt.",
+        "fr": "Réglage de tonalité des aigus : en décibels quand l'unité l'indique, tandis que MusicCast compte la même plage en demi-décibels.",
+        "it": "Regolazione dei toni alti: decibel dove l'unità lo dice, mentre MusicCast conta lo stesso intervallo in mezzi decibel.",
+        "es": "Control de tono para los agudos: decibelios cuando la unidad lo indica, mientras MusicCast cuenta el mismo rango en medios decibelios.",
+        "pl": "Regulacja tonów wysokich: decybele tam, gdzie podaje jednostka, a MusicCast liczy ten sam zakres w połówkach decybela.",
+        "uk": "Регулювання тембру високих частот: децибели там, де вказано одиницю, а MusicCast рахує той самий діапазон півдецибелами.",
+        "zh-cn": "高频音调调节：标有单位时为分贝，而 MusicCast 用半分贝计同一范围。"
+      }
+    },
+    "native": {},
+    "_id": "yamaha.0.rx-v3900-e483.sound.treble"
+  },
   "yamaha.0.rx-v3900-e483.soundProgram": {
     "type": "state",
     "common": {
@@ -19106,6 +19361,32 @@
         "pl": "Program dźwiękowy stosowany przez amplituner do bieżącego źródła.",
         "uk": "Звукова програма, яку ресивер застосовує до поточного джерела.",
         "zh-cn": "功放对当前音源应用的音效程序。"
+      },
+      "states": {
+        "Hall in Munich": "Hall in Munich",
+        "Hall in Vienna": "Hall in Vienna",
+        "Hall in Amsterdam": "Hall in Amsterdam",
+        "Church in Freiburg": "Church in Freiburg",
+        "Chamber": "Chamber",
+        "Village Vanguard": "Village Vanguard",
+        "Warehouse Loft": "Warehouse Loft",
+        "Cellar Club": "Cellar Club",
+        "The Roxy Theatre": "The Roxy Theatre",
+        "The Bottom Line": "The Bottom Line",
+        "Sports": "Sports",
+        "Action Game": "Action Game",
+        "Roleplaying Game": "Roleplaying Game",
+        "Music Video": "Music Video",
+        "Recital/Opera": "Recital/Opera",
+        "Standard": "Standard",
+        "Spectacle": "Spectacle",
+        "Sci-Fi": "Sci-Fi",
+        "Adventure": "Adventure",
+        "Drama": "Drama",
+        "Mono Movie": "Mono Movie",
+        "2ch Stereo": "2ch Stereo",
+        "7ch Stereo": "7ch Stereo",
+        "Surround Decode": "Surround Decode"
       }
     },
     "native": {},
@@ -30443,6 +30724,7 @@
         "9": "Genre restricted by the streaming account",
         "10": "Application restricted by the streaming account",
         "11": "Intent restricted by the streaming account",
+        "12": "Reason in the error text",
         "100": "Several errors"
       }
     },
@@ -55325,6 +55607,7 @@
         "9": "Genre restricted by the streaming account",
         "10": "Application restricted by the streaming account",
         "11": "Intent restricted by the streaming account",
+        "12": "Reason in the error text",
         "100": "Several errors"
       }
     },
@@ -66639,6 +66922,7 @@
         "9": "Genre restricted by the streaming account",
         "10": "Application restricted by the streaming account",
         "11": "Intent restricted by the streaming account",
+        "12": "Reason in the error text",
         "100": "Several errors"
       }
     },

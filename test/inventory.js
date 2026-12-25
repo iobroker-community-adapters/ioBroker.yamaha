@@ -406,7 +406,7 @@ function devicesNotFinal(objects) {
       continue;
     }
     const { idScheme, nextId, movingTo } = obj.native ?? {};
-    if (idScheme !== 3 || (nextId ?? movingTo ?? null) !== null) {
+    if (idScheme !== 3 || nextId || movingTo) {
       out.push(`${id}: ${JSON.stringify({ idScheme, nextId, movingTo })}`);
     }
   }
