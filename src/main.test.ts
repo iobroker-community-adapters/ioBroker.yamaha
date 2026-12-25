@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { vi, type Mock } from "vitest";
 import type * as OsModule from "node:os";
+import { I18n } from "@iobroker/adapter-core";
 import { HOST_HOLD } from "./lib/host-hold";
 import type * as DiscoveredStoreModule from "./lib/discovered-store";
 
@@ -4994,12 +4995,8 @@ describe("Yamaha start and stop overlapping (review 2026-10-05, A12/A29/A57)", (
     let unloaded = false;
     (ctx.i as unknown as { subscribeStatesAsync: unknown }).subscribeStatesAsync = vi.fn(async () => {
       stopping = true;
-      await new Promise<void>(resolve =>
-        ctx.i.onUnload(() => {
-          unloaded = true;
-          resolve();
-        }),
-      );
+      ctx.i.onUnload(() => (unloaded = true));
+      await flush();
     });
     await ctx.i.onReady();
     await flush();
@@ -5010,13 +5007,20 @@ describe("Yamaha start and stop overlapping (review 2026-10-05, A12/A29/A57)", (
   });
 
   // Inventory run of 2026-12-25 (fleet suite D4): a stop during the start wrote info.connection's object after the
-  // unload callback — lost, the host closes the databases then. The stop is played at every database call of the start.
-  it.each([
-    ["a found device idle beside an entered one", { discovery: "auto" }],
-    ["both running", { discovery: "always" }],
-  ])("a stop at any database call of the start writes nothing after the callback (%s)", async (_what, config) => {
-    const reads = ["getStatesAsync", "getObjectAsync", "getForeignObjectAsync", "getAdapterObjectsAsync"];
-    const writes = [
+  // unload callback — lost, the host closes the databases then. The stop is played at every single database call.
+  describe("a stop at any database call writes nothing after the callback, and loses nothing", () => {
+    const READS = [
+      "getStatesAsync",
+      "getStateAsync",
+      "getObjectAsync",
+      "getObjectListAsync",
+      "getDevicesAsync",
+      "getAdapterObjectsAsync",
+      "getForeignObjectAsync",
+      "getForeignObjectsAsync",
+      "getForeignStatesAsync",
+    ];
+    const WRITES = [
       "setState",
       "setStateChangedAsync",
       "extendObject",
@@ -5028,44 +5032,215 @@ describe("Yamaha start and stop overlapping (review 2026-10-05, A12/A29/A57)", (
       "delObjectAsync",
       "delForeignObjectAsync",
     ];
-    const late: string[] = [];
-    let stopAt = 0;
-    for (let reached = true; reached;) {
-      stopAt++;
-      reached = false;
+
+    /**
+     * Play one run again and again, stopped at its first, second, … database call.
+     *
+     * @param prepare a fresh adapter as the run finds it
+     * @param run what is stopped
+     * @param after judges the adapter once the stopped run ended
+     * @returns the writes behind the callback, and how many database calls the run makes
+     */
+    async function stopEverywhere(
+      prepare: () => Ctx | Promise<Ctx>,
+      run: (ctx: Ctx) => Promise<unknown>,
+      after: (ctx: Ctx, stopAt: number) => void | Promise<void> = () => undefined,
+    ): Promise<{ late: string[]; calls: number }> {
+      const late: string[] = [];
+      for (let stopAt = 1; ; stopAt++) {
+        rmSync(dataDirs.dir, { recursive: true, force: true });
+        mkdirSync(dataDirs.dir);
+        const ctx = await prepare();
+        let calls = 0;
+        let called = false;
+        const doubles = ctx.i as unknown as Record<string, ReturnType<typeof vi.fn>>;
+        for (const name of [...READS, ...WRITES]) {
+          const real = doubles[name].getMockImplementation() as (...args: unknown[]) => Promise<unknown>;
+          doubles[name].mockImplementation(async (...args: unknown[]) => {
+            if (called && WRITES.includes(name)) {
+              late.push(`stopped at call ${stopAt}: ${name} ${String(args[0])}`);
+              throw new Error("DB closed");
+            }
+            calls++;
+            if (calls === stopAt) {
+              ctx.i.onUnload(() => (called = true));
+              await flush();
+            }
+            return real(...args);
+          });
+        }
+        await run(ctx);
+        await flush();
+        if (calls < stopAt) {
+          return { late, calls };
+        }
+        expect(called).toBe(true);
+        await after(ctx, stopAt);
+      }
+    }
+
+    const start = (ctx: Ctx): Promise<void> => ctx.i.onReady();
+
+    it.each([
+      ["a found device idle beside an entered one", { discovery: "auto" }],
+      ["both running", { discovery: "always" }],
+    ])("a start with %s", async (_what, config) => {
+      const { late, calls } = await stopEverywhere(() => {
+        mocks.found = [{ id: "found-one", ip: "192.168.1.20" }];
+        const ctx = setup(config);
+        const stored = { type: "state", common: { name: "old" }, native: {} };
+        for (const id of ["info.connection", "found-one.info.connection", "gone.volume", "gone.mute"]) {
+          ctx.i.objects.set(id, structuredClone(stored));
+        }
+        return ctx;
+      }, start);
+      expect(calls).toBeGreaterThan(10);
+      expect(late).toEqual([]);
+    });
+
+    const device = (ctx: Ctx, id: string, name: string, native: Record<string, unknown>, volume: number): void => {
+      ctx.i.objects.set(id, { type: "device", common: { name }, native });
+      ctx.i.objects.set(`${id}.volume`, {
+        type: "state",
+        common: { name: "Volume", type: "number", custom: { "history.0": { enabled: true } } },
+        native: {},
+      });
+      ctx.i.states.set(`${id}.volume`, { val: volume, ack: true });
+    };
+    const scenes: Array<[string, () => Ctx]> = [
+      [
+        "the device table of 2.x and a due move",
+        () => {
+          const ctx = setup({ entered: [] });
+          const devices = [{ name: "Büro", ip: "192.168.1.30" }];
+          ctx.i.foreignObjects.set("system.adapter.yamaha.0", { native: { devices } });
+          const native = { identity: { serial: "0E1A2B3C" }, model: "WX-030", label: "Büro", labelRank: 2 };
+          device(ctx, "B_ro", "Büro", native, 25);
+          return ctx;
+        },
+      ],
+      [
+        "a final id that only lacks its mark",
+        () => {
+          mocks.found = [{ id: "wx-030-2b3c", ip: "192.168.1.30", identity: { serial: "0E1A2B3C" } }];
+          const ctx = setup({ entered: [] });
+          device(ctx, "wx-030-2b3c", "Büro", { model: "WX-030" }, 25);
+          return ctx;
+        },
+      ],
+      [
+        "an old journal to another device",
+        () => {
+          mocks.found = [
+            { id: "Bad", ip: "192.168.1.51", identity: { serial: "0E1A2B3C" } },
+            { id: "rx-v473", ip: "192.168.1.52", identity: { serial: "0F002B3C" } },
+          ];
+          const ctx = setup({ entered: [] });
+          device(ctx, "Bad", "Bad", { movingTo: "rx-v473", model: "RX-V473" }, 11);
+          device(ctx, "rx-v473", "Flur", { idScheme: 3 }, 22);
+          return ctx;
+        },
+      ],
+      [
+        "a decided move whose target is held",
+        () => {
+          mocks.found = [
+            { id: "Bad", ip: "192.168.1.51" },
+            { id: "rx-v473", ip: "192.168.1.52" },
+          ];
+          const ctx = setup({ entered: [] });
+          device(ctx, "Bad", "Bad", { nextId: "rx-v473" }, 11);
+          device(ctx, "rx-v473", "Flur", { idScheme: 3 }, 22);
+          return ctx;
+        },
+      ],
+    ];
+    // Every volume with its recording, wherever its device stands after three more starts.
+    const settled = async (first: Ctx): Promise<unknown[]> => {
+      let ctx = first;
+      for (let n = 0; n < 3; n++) {
+        ctx = nextStart(ctx);
+        await ctx.i.onReady();
+        await flush();
+      }
+      return [...ctx.i.states]
+        .filter(([id]) => id.endsWith(".volume"))
+        .map(([id, { val }]) => [id, val, (ctx.i.objects.get(id)?.common as { custom?: unknown } | undefined)?.custom])
+        .sort(([a], [b]) => String(a).localeCompare(String(b)));
+    };
+
+    it.each(scenes)("a start with %s", async (_what, prepare) => {
+      const whole = prepare();
+      await whole.i.onReady();
+      await flush();
+      const wanted = await settled(whole);
+      const differs: string[] = [];
+      const { late, calls } = await stopEverywhere(prepare, start, async (ctx, stopAt) => {
+        const got = await settled(ctx);
+        if (JSON.stringify(got) !== JSON.stringify(wanted)) {
+          differs.push(`stopped at call ${stopAt}: ${JSON.stringify(got)}`);
+        }
+      });
+      expect(wanted.length).toBeGreaterThan(0);
+      expect(calls).toBeGreaterThan(10);
+      expect(late).toEqual([]);
+      expect(differs).toEqual([]);
+    });
+
+    // What runs beside the start is not waited for: its write paths are closed once the stop wrote its last word.
+    const running = async (): Promise<Ctx> => {
+      mocks.discoverYamaha.mockResolvedValue([]);
       mocks.found = [{ id: "found-one", ip: "192.168.1.20" }];
-      const ctx = setup(config);
-      const stored = { type: "state", common: { name: "old" }, native: {} };
-      for (const id of ["info.connection", "found-one.info.connection", "gone.volume", "gone.mute"]) {
-        ctx.i.objects.set(id, structuredClone(stored));
-      }
-      let calls = 0;
-      let stopped = false;
-      const doubles = ctx.i as unknown as Record<string, ReturnType<typeof vi.fn>>;
-      for (const name of [...reads, ...writes]) {
-        const real = doubles[name].getMockImplementation() as (...args: unknown[]) => Promise<unknown>;
-        doubles[name].mockImplementation(async (...args: unknown[]) => {
-          if (stopped && writes.includes(name)) {
-            late.push(`stopped at call ${stopAt}: ${name} ${String(args[0])}`);
-          }
-          calls++;
-          if (calls === stopAt) {
-            reached = true;
-            await new Promise<void>(resolve =>
-              ctx.i.onUnload(() => {
-                stopped = true;
-                resolve();
-              }),
-            );
-          }
-          return real(...args);
-        });
-      }
+      const ctx = setup({ discovery: "always" });
       await ctx.i.onReady();
       await flush();
-    }
-    expect(stopAt).toBeGreaterThan(10);
-    expect(late).toEqual([]);
+      return ctx;
+    };
+
+    it("a find being set up while the adapter runs", async () => {
+      const { late, calls } = await stopEverywhere(running, ctx => {
+        mocks.discoverYamaha.mockResolvedValue([{ ip: "192.168.1.21", name: "WX-021" }]);
+        return ctx.i.discoverAdditionalDevices(ctx.i.pushReceiver);
+      });
+      expect(calls).toBeGreaterThan(5);
+      expect(late).toEqual([]);
+    });
+
+    it("a device being deleted while the adapter runs", async () => {
+      const { late, calls } = await stopEverywhere(running, ctx => ctx.i.removeDevice("found-one"));
+      expect(calls).toBeGreaterThan(1);
+      expect(late).toEqual([]);
+    });
+  });
+
+  it("the offline markers stand before the stop waits for a start that hangs", async () => {
+    const ctx = setup();
+    let release: () => void = () => undefined;
+    (ctx.i as unknown as { subscribeStatesAsync: unknown }).subscribeStatesAsync = vi.fn(
+      () => new Promise<void>(resolve => (release = resolve)),
+    );
+    const ready = ctx.i.onReady();
+    await flush();
+    ctx.i.states.set("info.connection", { val: true, ack: true });
+    ctx.i.states.set("info.devicesOnline", { val: 1, ack: true });
+    const callback = vi.fn();
+    ctx.i.onUnload(callback);
+    await flush();
+    expect(ctx.i.states.get("info.devicesAllOnline")).toEqual({ val: false, ack: true });
+    expect(callback).not.toHaveBeenCalled();
+    release();
+    await ready;
+    await flush();
+    expect(callback).toHaveBeenCalledTimes(1);
+  });
+
+  it("a stop while the translations load ends the start before its first read", async () => {
+    const ctx = setup();
+    const init = vi.mocked(I18n.init);
+    init.mockImplementationOnce(() => new Promise(resolve => ctx.i.onUnload(() => resolve(undefined as never))));
+    await ctx.i.onReady();
+    expect((ctx.i as unknown as { getStatesAsync: ReturnType<typeof vi.fn> }).getStatesAsync).not.toHaveBeenCalled();
+    expect(ctx.calls).toHaveLength(0);
   });
 
   it("a stop during one device's move leaves the next device for the next start", async () => {
@@ -5084,7 +5259,8 @@ describe("Yamaha start and stop overlapping (review 2026-10-05, A12/A29/A57)", (
     const remove = (ctx.i as unknown as { delObjectAsync: ReturnType<typeof vi.fn> }).delObjectAsync;
     const real = remove.getMockImplementation() as (id: string) => Promise<void>;
     remove.mockImplementationOnce(async (id: string) => {
-      await new Promise<void>(resolve => ctx.i.onUnload(resolve));
+      ctx.i.onUnload(() => undefined);
+      await flush();
       return real(id);
     });
     await ctx.i.onReady();
@@ -5912,10 +6088,11 @@ describe("Yamaha writes only what changed (audit 2026-09-15 — setStateChangedA
       const ctx = prepared(() => new Promise(resolve => (release = resolve)));
       const ready = ctx.i.onReady();
       await flush();
-      await new Promise<void>(resolve => ctx.i.onUnload(resolve));
+      const unloaded = new Promise<void>(resolve => ctx.i.onUnload(resolve));
+      await flush();
       release({});
       await ready;
-      await flush();
+      await unloaded;
       expect(asked(ctx)).toEqual([]);
       for (const id of MARKERS) {
         expect(writesOf(ctx, id)).toBeGreaterThanOrEqual(1);

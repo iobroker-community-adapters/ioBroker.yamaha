@@ -167,8 +167,9 @@ Datenordner), denn die Neustarts einer Installation zählen zusammen.
   ihn selbst in seiner Liste führt, schaltet der Adapter mit `next` weiter, bis der Status den Wert meldet, höchstens einmal durch die
   Liste; danach gilt der Befehl als abgelehnt. Antwortet der Receiver nicht, wird nicht weitergeschaltet. Grund: Die Yamaha-App
   schaltet genau diese beiden Einstellungen nur mit `next` um. An keinem Gerät getestet (Stand 2026-12-23).
-- **Nach dem letzten Schreibvorgang des Stopps (`closed`) lassen die Schreibwege nichts mehr durch:** ein Start, den der Stopp
-  abschneidet, schriebe sonst in geschlossene Datenbanken. Neuer Code schreibt über `writeObject`, `deleteObject`, `writeStateNow`.
+- **Der Stopp wartet auf den laufenden Start (`startRun`) und auf jedes laufende Löschen eines Geräts,** erst danach meldet er sich fertig;
+  die Offline-Vermerke stehen da schon. Gewartet wird nur in `onUnload`, nie in `shutdown()`, denn ein gescheiterter Start ruft es selbst.
+  Was sonst nebenher läuft, hält `closed` an: Neuer Code schreibt über `writeObject`, `replaceObject`, `deleteObject`, `writeStateNow`.
 - **Eine Taste fällt erst zurück, wenn das Gerät geantwortet hat** (`sent` oder `refused`); bei `unclear` und `unavailable` bleibt sie
   unbestätigt.
 - **Update-Meldungen** (`common.messages`) sind je Sprache höchstens 200 Zeichen lang, mit Beispiel alt → neu und Link auf die

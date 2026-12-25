@@ -389,11 +389,21 @@ class Yamaha extends utils.Adapter {
    */
   private unloading = false;
   /**
-   * True once the stop has made its last write: the databases close behind the unload callback, so what a start cut off
-   * by the stop still writes is lost (fleet suite D4) — the write paths below ({@link writeObject}, {@link deleteObject},
-   * {@link writeStateNow}) let nothing through from here on.
+   * True once the stop reported done: the databases close behind the unload callback, so what nothing waits for (a find
+   * being set up) and still writes is lost (fleet suite D4) — the write paths below ({@link writeObject},
+   * {@link replaceObject}, {@link deleteObject}, {@link writeStateNow}) let nothing through from here on.
    */
   private closed = false;
+  /**
+   * The running start. A stop reports done only after it: a start cut off in the middle of an id move or a takeover
+   * goes on writing, and a write after the unload callback never reaches the database (fleet suite D4). Only
+   * {@link onUnload} waits for it — a start that fails runs {@link shutdown} itself.
+   */
+  private startRun: Promise<void> = Promise.resolve();
+  /** Settles {@link startRun} — called once the start ended, whichever way. */
+  private startSettled = (): void => undefined;
+  /** The deletes the user asked for that still run: {@link onUnload} waits for them too, a deleted device stays gone (Y-13). */
+  private readonly deletesRunning = new Set<Promise<boolean>>();
   /** Gives the host hold back the timers this instance lent it (`HOST_HOLD.attach`) — called in onUnload. */
   private releaseHostHold: (() => void) | undefined;
   /**
@@ -661,6 +671,11 @@ class Yamaha extends utils.Adapter {
       // from its constructor on — it is built only once I18n stands (fleet check i18n-before-messages). The names
       // still come from the own tName (lib/i18n.ts); this only makes adapter-core's I18n usable for any caller.
       await utils.I18n.init(join(__dirname, "..", "admin"), this);
+      // From here a stop waits for this start; one that came during the translations ends it now.
+      this.startRun = new Promise<void>(resolve => (this.startSettled = resolve));
+      if (this.unloading) {
+        return;
+      }
       // From here on the diagnostics report's log ring hears every line, debug included — as early as the fleet check
       // i18n-before-messages allows (I18n.init stays the first statement; plan „Diagnosebericht“, Y6).
       this.logRing.hook(this.log);
@@ -837,6 +852,8 @@ class Yamaha extends utils.Adapter {
       }
     } catch (e) {
       await failStart(this, e, { stopping: this.unloading, cleanup: () => this.shutdown() });
+    } finally {
+      this.startSettled();
     }
   }
 
@@ -1411,6 +1428,22 @@ class Yamaha extends utils.Adapter {
    * @returns whether its object tree is gone
    */
   public async removeDevice(deviceId: string): Promise<boolean> {
+    const run = this.deleteTreeOf(deviceId);
+    this.deletesRunning.add(run);
+    try {
+      return await run;
+    } finally {
+      this.deletesRunning.delete(run);
+    }
+  }
+
+  /**
+   * The delete itself (see {@link removeDevice}).
+   *
+   * @param deviceId the id-safe device id
+   * @returns whether its object tree is gone
+   */
+  private async deleteTreeOf(deviceId: string): Promise<boolean> {
     if (this.openMoves.has(deviceId)) {
       this.log.warn(`${deviceId}: its move to a new id is not complete — restart the instance, then delete it`);
       return false;
@@ -1777,6 +1810,18 @@ class Yamaha extends utils.Adapter {
   }
 
   /**
+   * Write an object whole — the only way a key leaves it (a merge keeps what the patch omits).
+   *
+   * @param id the object id (namespace-relative)
+   * @param obj the object
+   */
+  private async replaceObject(id: string, obj: ioBroker.SettableObject): Promise<void> {
+    if (!this.closed) {
+      await this.known.replace(`${this.namespace}.${id}`, obj);
+    }
+  }
+
+  /**
    * Delete an object (and with `below` everything under it), and forget it in both mirrors — a
    * mirror that still held it would take its next creation for an unchanged write.
    *
@@ -1917,7 +1962,7 @@ class Yamaha extends utils.Adapter {
     return this.chainDeviceWrite(deviceId, async () => {
       const stored = this.known.get(deviceId) as ioBroker.Object | undefined;
       if (stored) {
-        await this.known.replace(`${this.namespace}.${deviceId}`, rewrite(stored));
+        await this.replaceObject(deviceId, rewrite(stored));
       }
     });
   }
@@ -2270,7 +2315,7 @@ class Yamaha extends utils.Adapter {
       delete common[field];
     }
     try {
-      await this.known.replace(`${this.namespace}.${id}`, { ...object, common });
+      await this.replaceObject(id, { ...object, common });
     } catch (e) {
       // Nothing is lost — the object still stands as it was — but the stale bound stays, so it
       // belongs in the log rather than passing silently.
@@ -2395,7 +2440,7 @@ class Yamaha extends utils.Adapter {
     // only where they differ; audit 2026-09-29, E2) — js-controller already wrote every manifest object once
     // before onReady.
     const refresh = async (id: string, patch: ioBroker.PartialObject, write: () => Promise<unknown>): Promise<void> => {
-      if (!this.closed && !coveredBy(patch, this.known.get(id))) {
+      if (!coveredBy(patch, this.known.get(id))) {
         await write();
       }
     };
@@ -2892,14 +2937,14 @@ class Yamaha extends utils.Adapter {
       const found = storedFound(record);
       const stored = (await this.getObjectAsync(record.id)) as ioBroker.DeviceObject | null | undefined;
       if (!stored) {
-        await this.known.extend(record.id, {
+        await this.writeObject(record.id, {
           type: "device",
           common: { name: record.id },
           native: { found },
         });
         return;
       }
-      await this.known.replace(`${this.namespace}.${record.id}`, { ...stored, native: { ...stored.native, found } });
+      await this.replaceObject(record.id, { ...stored, native: { ...stored.native, found } });
     });
   }
 
@@ -2918,7 +2963,7 @@ class Yamaha extends utils.Adapter {
         return;
       }
       const { [entry]: _entry, ...rest } = native;
-      await this.known.replace(`${this.namespace}.${deviceId}`, { ...stored, native: rest });
+      await this.replaceObject(deviceId, { ...stored, native: rest });
     });
   }
 
@@ -3684,7 +3729,12 @@ class Yamaha extends utils.Adapter {
       .catch(() => {
         /* states DB already going down — nothing left to report to */
       })
-      .finally(callback);
+      // The offline markers stand already, should the start take longer than the host waits (stopTimeout).
+      .then(() => Promise.allSettled([this.startRun, ...this.deletesRunning]))
+      .finally(() => {
+        this.closed = true;
+        callback();
+      });
   }
 
   /** Close what runs and write the final markers — the way of the stop and of a start that failed (`failStart`). */
@@ -3740,7 +3790,6 @@ class Yamaha extends utils.Adapter {
       writes.push(this.flushDevicePatch(deviceId));
     }
     await Promise.all(writes);
-    this.closed = true;
   }
 
   /** Leave the call windows for the next process of this instance — a file that cannot be written costs only them. */

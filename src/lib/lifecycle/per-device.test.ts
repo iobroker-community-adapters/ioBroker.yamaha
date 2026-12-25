@@ -28,9 +28,11 @@ describe("PerDeviceCaches (audit 2026-09-29, A28)", () => {
     const source = readFileSync(join(__dirname, "../../main.ts"), "utf8");
     const loose = [...source.matchAll(/private (?:readonly )?(\w+) = new (?:Map|Set)</g)].map(match => match[1]);
     // Not per device: addresses (cleared with the record), the ids deleted this session (must
-    // outlive the delete), the search warnings, the NOTIFY throttle (per address), and the searches
-    // and description fetches in flight (ended on unload).
+    // outlive the delete), the search warnings, the NOTIFY throttle (per address), the searches
+    // and description fetches in flight (ended on unload), and the deletes under way (the unload waits for them, and a
+    // delete forgets its own device in the middle).
     expect(loose.sort()).toEqual([
+      "deletesRunning",
       "fetchesInFlight",
       "knownDeviceIps",
       "notifyProbed",
