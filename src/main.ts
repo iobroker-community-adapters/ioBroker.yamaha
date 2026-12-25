@@ -6,6 +6,7 @@ import { isIPv4, resolveIPv4, searchInterfaces } from "./lib/network-interfaces"
 import { chosenAddress } from "./lib/network-address";
 import { decideSourceAddress, sourceAddress } from "./lib/source-address";
 import { HOST_HOLD } from "./lib/host-hold";
+import { loadLimitMemory, saveLimitMemory } from "./lib/limit-memory";
 import { isGroupEnabled } from "./lib/catalog/groups";
 import { explanation } from "./lib/catalog/explanation";
 import { qualifiedName } from "./lib/catalog/qualified-name";
@@ -387,6 +388,12 @@ class Yamaha extends utils.Adapter {
    * adapter is shutting down", seen live on the 1.7.0 upgrade restart).
    */
   private unloading = false;
+  /**
+   * True once the stop has made its last write: the databases close behind the unload callback, so what a start cut off
+   * by the stop still writes is lost (fleet suite D4) — the write paths below ({@link writeObject}, {@link deleteObject},
+   * {@link writeStateNow}) let nothing through from here on.
+   */
+  private closed = false;
   /** Gives the host hold back the timers this instance lent it (`HOST_HOLD.attach`) — called in onUnload. */
   private releaseHostHold: (() => void) | undefined;
   /**
@@ -662,6 +669,8 @@ class Yamaha extends utils.Adapter {
         schedule: (cb, ms) => (this.unloading ? undefined : this.setTimeout(cb, ms)),
         cancel: handle => this.clearTimeout(handle as ioBroker.Timeout | undefined),
       });
+      // What the process before this one sent counts into the windows, before the first call (limit-memory.ts).
+      loadLimitMemory(utils.getAbsoluteInstanceDataDir(this));
       // The device cards — dm-utils registers itself for the admin's messages in its constructor, nothing reads it here.
       new YamahaDeviceManagement(this);
       // The admin's diagnostics card gets its answers.
@@ -1694,6 +1703,9 @@ class Yamaha extends utils.Adapter {
    * @returns the write, settled either way
    */
   private writeStateNow(id: string, value: ioBroker.StateValue): Promise<void> {
+    if (this.closed) {
+      return Promise.resolve();
+    }
     // A read-only state only the adapter writes: compared in memory. A writable one keeps the database
     // compare — it is what corrects a lost user command (fleet pattern: displays are written only on a change).
     const readOnly = this.isReadOnlyState(id) || this.instanceReadOnlyStates().has(id);
@@ -1759,7 +1771,9 @@ class Yamaha extends utils.Adapter {
    * @param patch what to merge
    */
   private async writeObject(id: string, patch: ioBroker.PartialObject): Promise<void> {
-    await this.known.extend(id, patch);
+    if (!this.closed) {
+      await this.known.extend(id, patch);
+    }
   }
 
   /**
@@ -1770,6 +1784,9 @@ class Yamaha extends utils.Adapter {
    * @param below true for a recursive delete
    */
   private async deleteObject(id: string, below = false): Promise<void> {
+    if (this.closed) {
+      return;
+    }
     this.stateMirror.deleted(id, below);
     await this.known.remove(id, { recursive: below });
     if (!id.includes(".")) {
@@ -2378,7 +2395,7 @@ class Yamaha extends utils.Adapter {
     // only where they differ; audit 2026-09-29, E2) — js-controller already wrote every manifest object once
     // before onReady.
     const refresh = async (id: string, patch: ioBroker.PartialObject, write: () => Promise<unknown>): Promise<void> => {
-      if (!coveredBy(patch, this.known.get(id))) {
+      if (!this.closed && !coveredBy(patch, this.known.get(id))) {
         await write();
       }
     };
@@ -3181,6 +3198,9 @@ class Yamaha extends utils.Adapter {
         moves.push({ from: id, to: target });
       }
       for (const { from, to } of moves) {
+        if (this.unloading) {
+          break; // the next start moves it — a move begun behind the stop writes into closed databases
+        }
         try {
           if (nextIdOf(devices.get(from)?.native) !== to) {
             await this.extendObject(from, { native: { nextId: to } });
@@ -3671,7 +3691,10 @@ class Yamaha extends utils.Adapter {
   private async shutdown(): Promise<void> {
     this.unloading = true;
     // A call still waiting for its place fails now instead of on a timer the stop clears.
-    this.releaseHostHold?.();
+    if (this.releaseHostHold) {
+      this.releaseHostHold();
+      this.keepLimitMemory();
+    }
     this.clearTimeout(this.balanceTimer);
     this.clearTimeout(this.rediscoverTimer);
     // A search in flight is ended here: js-controller clears the adapter's timers on stop, so
@@ -3717,6 +3740,16 @@ class Yamaha extends utils.Adapter {
       writes.push(this.flushDevicePatch(deviceId));
     }
     await Promise.all(writes);
+    this.closed = true;
+  }
+
+  /** Leave the call windows for the next process of this instance — a file that cannot be written costs only them. */
+  private keepLimitMemory(): void {
+    try {
+      saveLimitMemory(utils.getAbsoluteInstanceDataDir(this));
+    } catch (e) {
+      this.log.debug(`the call windows are not handed on to the next start (${errText(e)})`);
+    }
   }
 
   /**

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { vi, type Mock } from "vitest";
 import type * as OsModule from "node:os";
+import { HOST_HOLD } from "./lib/host-hold";
 import type * as DiscoveredStoreModule from "./lib/discovered-store";
 
 /** Each test's own instance data directory — the profile file is a real file there. */
@@ -5006,6 +5007,128 @@ describe("Yamaha start and stop overlapping (review 2026-10-05, A12/A29/A57)", (
     expect(mocks.pushReceivers).toHaveLength(0);
     expect(mocks.listeners).toHaveLength(0);
     expect(ctx.calls).toHaveLength(0);
+  });
+
+  // Inventory run of 2026-12-25 (fleet suite D4): a stop during the start wrote info.connection's object after the
+  // unload callback — lost, the host closes the databases then. The stop is played at every database call of the start.
+  it.each([
+    ["a found device idle beside an entered one", { discovery: "auto" }],
+    ["both running", { discovery: "always" }],
+  ])("a stop at any database call of the start writes nothing after the callback (%s)", async (_what, config) => {
+    const reads = ["getStatesAsync", "getObjectAsync", "getForeignObjectAsync", "getAdapterObjectsAsync"];
+    const writes = [
+      "setState",
+      "setStateChangedAsync",
+      "extendObject",
+      "setObjectNotExistsAsync",
+      "setForeignObject",
+      "setForeignObjectAsync",
+      "extendForeignObjectAsync",
+      "setForeignStateAsync",
+      "delObjectAsync",
+      "delForeignObjectAsync",
+    ];
+    const late: string[] = [];
+    let stopAt = 0;
+    for (let reached = true; reached;) {
+      stopAt++;
+      reached = false;
+      mocks.found = [{ id: "found-one", ip: "192.168.1.20" }];
+      const ctx = setup(config);
+      const stored = { type: "state", common: { name: "old" }, native: {} };
+      for (const id of ["info.connection", "found-one.info.connection", "gone.volume", "gone.mute"]) {
+        ctx.i.objects.set(id, structuredClone(stored));
+      }
+      let calls = 0;
+      let stopped = false;
+      const doubles = ctx.i as unknown as Record<string, ReturnType<typeof vi.fn>>;
+      for (const name of [...reads, ...writes]) {
+        const real = doubles[name].getMockImplementation() as (...args: unknown[]) => Promise<unknown>;
+        doubles[name].mockImplementation(async (...args: unknown[]) => {
+          if (stopped && writes.includes(name)) {
+            late.push(`stopped at call ${stopAt}: ${name} ${String(args[0])}`);
+          }
+          calls++;
+          if (calls === stopAt) {
+            reached = true;
+            await new Promise<void>(resolve =>
+              ctx.i.onUnload(() => {
+                stopped = true;
+                resolve();
+              }),
+            );
+          }
+          return real(...args);
+        });
+      }
+      await ctx.i.onReady();
+      await flush();
+    }
+    expect(stopAt).toBeGreaterThan(10);
+    expect(late).toEqual([]);
+  });
+
+  it("a stop during one device's move leaves the next device for the next start", async () => {
+    const ctx = setup({
+      entered: [
+        { name: "Bad", ip: "192.168.1.10" },
+        { name: "Flur", ip: "192.168.1.11" },
+      ],
+    });
+    for (const [id, nextId] of [
+      ["Bad", "rx-v473"],
+      ["Flur", "rx-v473-2"],
+    ]) {
+      ctx.i.objects.set(id, { ...ctx.i.objects.get(id), type: "device", native: { nextId } });
+    }
+    const remove = (ctx.i as unknown as { delObjectAsync: ReturnType<typeof vi.fn> }).delObjectAsync;
+    const real = remove.getMockImplementation() as (id: string) => Promise<void>;
+    remove.mockImplementationOnce(async (id: string) => {
+      await new Promise<void>(resolve => ctx.i.onUnload(resolve));
+      return real(id);
+    });
+    await ctx.i.onReady();
+    await flush();
+    expect(ctx.i.objects.has("rx-v473")).toBe(true);
+    expect(ctx.i.objects.get("Flur")?.native).toMatchObject({ nextId: "rx-v473-2" });
+    expect(ctx.i.objects.has("rx-v473-2")).toBe(false);
+  });
+
+  // Inventory run of 2026-12-25: 51 calls within a minute against 50 — a restart began with empty windows.
+  describe("the call windows over a restart", () => {
+    const host = "192.168.77.1";
+    const file = (): string => join(dataDirs.dir, "rate-limits.json");
+
+    it("the start takes over what the process before it sent, the stop hands it on", async () => {
+      const end = Date.now() - 1_000;
+      writeFileSync(file(), JSON.stringify({ http: { [host]: [end] } }));
+      const ctx = setup();
+      await ctx.i.onReady();
+      await flush();
+      expect(HOST_HOLD.memory()[host]).toEqual([end]);
+      rmSync(file());
+      await new Promise<void>(resolve => ctx.i.onUnload(resolve));
+      expect(JSON.parse(readFileSync(file(), "utf8"))).toMatchObject({ http: { [host]: [end] } });
+    });
+
+    it("a stop before the start read them leaves the file as it is", async () => {
+      const kept = JSON.stringify({ http: { "192.168.77.2": [1] } });
+      writeFileSync(file(), kept);
+      const ctx = setup();
+      await new Promise<void>(resolve => ctx.i.onUnload(resolve));
+      expect(readFileSync(file(), "utf8")).toBe(kept);
+    });
+
+    it("a file that cannot be written costs only the windows, never the stop's last writes", async () => {
+      mkdirSync(file());
+      const ctx = setup();
+      await ctx.i.onReady();
+      await flush();
+      ctx.i.states.set("info.devicesOnline", { val: 3, ack: true });
+      await new Promise<void>(resolve => ctx.i.onUnload(resolve));
+      expect(ctx.i.log.debug).toHaveBeenCalledWith(expect.stringContaining("not handed on to the next start"));
+      expect(ctx.i.states.get("info.connection")).toEqual({ val: false, ack: true });
+    });
   });
 
   it("a listener whose bind finishes after the unload is closed at once", async () => {

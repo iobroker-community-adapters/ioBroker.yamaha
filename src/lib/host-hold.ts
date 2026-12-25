@@ -16,6 +16,15 @@ const FIRST_HOLD_MS = 5_000;
 /** The longest hold of a series of server errors — a device whose web server recovers answers within a minute. */
 const MAX_HOLD_MS = 60_000;
 
+/**
+ * The latest a call under way at the stop can end: the process is gone a second after its stop began (js-controller
+ * waits `common.stopTimeout`, 500 ms, for the callback and gives pending writes another 500 ms).
+ */
+const STOP_MS = 1_000;
+
+/** What the next process of the instance must know of a hold's windows: the end of every held place, by host. */
+export type HoldMemory = Record<string, number[]>;
+
 /** What one host has answered lately. */
 interface HostState {
   /** No call goes out before this time. */
@@ -137,6 +146,48 @@ export class HostHold {
         this.ended(place);
       }
     };
+  }
+
+  /**
+   * The places still held, for the next process of this instance ({@link remember}): a restart within a window would
+   * otherwise send a receiver the window a second time (fleet rule of round 171: the restarts of one installation count
+   * together; 51 calls against 50 in the inventory run of 2026-12-25).
+   *
+   * @returns when every held place ended, by host — a call still under way with the latest it can end
+   */
+  public memory(): HoldMemory {
+    const now = this.now();
+    const memory: HoldMemory = {};
+    for (const host of [...this.places.keys()]) {
+      const ends = this.prune(host).map(place => place.ended ?? now + STOP_MS);
+      if (ends.length > 0) {
+        memory[host] = ends;
+      }
+    }
+    return memory;
+  }
+
+  /**
+   * Lay in what an earlier process of this instance held. A place this process still holds itself is not taken twice: in
+   * a compact group it outlives the instance. An end later than a stop can leave (a clock set back since) is not taken.
+   *
+   * @param memory what {@link memory} returned there
+   */
+  public remember(memory: HoldMemory): void {
+    const latest = this.now() + STOP_MS;
+    for (const [host, ends] of Object.entries(memory)) {
+      const held = this.places.get(host) ?? [];
+      const own = held.map(place => place.ended);
+      const added = ends.filter(end => {
+        const at = own.indexOf(end);
+        if (at >= 0) {
+          own.splice(at, 1);
+        }
+        return at < 0 && end <= latest;
+      });
+      this.places.set(host, [...held, ...added.map(ended => ({ ended }))]);
+      this.prune(host);
+    }
   }
 
   /**

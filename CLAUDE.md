@@ -85,7 +85,8 @@ Eine je Gerät UND Protokoll, denn der Takt gehört zur Verbindung (Y-15). Sie s
 auch zwischen den Zeilen einer Klammer; MusicCast und XML 0 ms), zieht Nutzerbefehle dem Hintergrund vor und bricht beim Schließen
 alles ab. **Eine YNCA-Absage gilt nur innerhalb der Klammer** aus zwei `@SYS:VERSION=?`: sie kommt bis 1,5 s später und trägt keinen
 Absender. Alle HTTP-Aufrufe laufen zusätzlich durch `HOST_HOLD` (429, Serverfehler, Fenster aus `api-limits.json`), YNCA-Verbindungen
-durch `YNCA_CONNECTIONS`, M-SEARCH durch `SSDP_SENDS`.
+durch `YNCA_CONNECTIONS`, M-SEARCH durch `SSDP_SENDS`. Ihre Fenster überleben den Neustart (`limit-memory.ts`, `rate-limits.json` im
+Datenordner), denn die Neustarts einer Installation zählen zusammen.
 
 ### Einlesen und Normalbetrieb (Y-01, Y-02, Y-03)
 
@@ -166,6 +167,8 @@ durch `YNCA_CONNECTIONS`, M-SEARCH durch `SSDP_SENDS`.
   ihn selbst in seiner Liste führt, schaltet der Adapter mit `next` weiter, bis der Status den Wert meldet, höchstens einmal durch die
   Liste; danach gilt der Befehl als abgelehnt. Antwortet der Receiver nicht, wird nicht weitergeschaltet. Grund: Die Yamaha-App
   schaltet genau diese beiden Einstellungen nur mit `next` um. An keinem Gerät getestet (Stand 2026-12-23).
+- **Nach dem letzten Schreibvorgang des Stopps (`closed`) lassen die Schreibwege nichts mehr durch:** ein Start, den der Stopp
+  abschneidet, schriebe sonst in geschlossene Datenbanken. Neuer Code schreibt über `writeObject`, `deleteObject`, `writeStateNow`.
 - **Eine Taste fällt erst zurück, wenn das Gerät geantwortet hat** (`sent` oder `refused`); bei `unclear` und `unavailable` bleibt sie
   unbestätigt.
 - **Update-Meldungen** (`common.messages`) sind je Sprache höchstens 200 Zeichen lang, mit Beispiel alt → neu und Link auf die
