@@ -1174,6 +1174,11 @@ export class YncaDeviceController {
     this.deps.client.onDrop(cb);
   }
 
+  /** @returns whether the device answers a question over its connection now */
+  public answers(): Promise<boolean> {
+    return this.deps.client.answers();
+  }
+
   /** Close the client. Synchronous — safe to call from onUnload. */
   public close(): void {
     this.closed = true;

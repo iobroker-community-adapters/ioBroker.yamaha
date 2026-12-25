@@ -21,6 +21,9 @@ export const YNCA_PORT = 50000;
  */
 const SWEEP_MARKER_TIMEOUT_MS = 5000;
 
+/** How long the question whether the device still answers waits — the same patience a sweep's closing marker gets. */
+const ANSWERS_TIMEOUT_MS = SWEEP_MARKER_TIMEOUT_MS;
+
 /** Fail the initial connect after this long so a non-YNCA device falls through fast. */
 const CONNECT_TIMEOUT_MS = 5000;
 
@@ -751,6 +754,31 @@ export class YncaClient {
     } finally {
       // The entry stays queued: a late answer settles it (a no-op now), so the order of the ones after it holds.
       settled = true;
+      this.dropWaiters.delete(wake);
+    }
+  }
+
+  /**
+   * Ask the device once, now, over this connection: the keepalive's own question, ahead of queued background work. Any
+   * line counts as the answer. A silent device is not torn down here — the keepalive judges the socket.
+   *
+   * @returns whether anything came back before the timeout or the end of the connection
+   */
+  public async answers(): Promise<boolean> {
+    if (!this.reachable) {
+      return false;
+    }
+    let settle: (answered: boolean) => void = () => {};
+    const heard = new Promise<boolean>(resolve => (settle = resolve));
+    const tap = (): void => settle(true);
+    const wake = (): void => settle(false);
+    this.rawTaps.add(tap);
+    this.dropWaiters.add(wake);
+    try {
+      await this.writeLine(encodeGet("SYS", "MODELNAME"), "user");
+      return await Promise.race([heard, this.gate.delay(ANSWERS_TIMEOUT_MS).then(() => false)]);
+    } finally {
+      this.rawTaps.delete(tap);
       this.dropWaiters.delete(wake);
     }
   }

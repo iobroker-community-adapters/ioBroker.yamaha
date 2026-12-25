@@ -670,11 +670,13 @@ export class XmlDeviceController {
    * Called by the multi-transport handle when another transport of the device dropped: three
    * missed minute-polls are the right bar for a busy receiver, not for one that just went
    * silent on its socket. One probe for concurrent askers.
+   *
+   * @returns whether the device answered
    */
-  public verifyAlive(): Promise<void> {
+  public verifyAlive(): Promise<boolean> {
     const zone = this.zones[0];
     if (!zone) {
-      return Promise.resolve(); // never started — nothing to ask, nothing to judge
+      return Promise.resolve(false); // never started — nothing to ask, nothing to judge
     }
     return this.dropDetector.verify(() =>
       this.refreshZone(zone).catch((e: unknown) => {

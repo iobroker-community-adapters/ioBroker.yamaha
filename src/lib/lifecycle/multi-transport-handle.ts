@@ -67,6 +67,11 @@ export interface TransportConnection {
    */
   verifyAlive?(): Promise<void>;
   /**
+   * Ask the device once, now, whether it still answers at this connection's address. Unlike {@link verifyAlive} every
+   * transport can say so, the one with a socket too. Optional — a transport without it counts as silent.
+   */
+  answers?(): Promise<boolean>;
+  /**
    * Read the device for a diagnostics report: every question this transport can ask without changing
    * anything, answered verbatim. Optional — a transport without it is reported as live but unread.
    */
@@ -615,6 +620,16 @@ export class MultiTransportHandle implements ConnectionHandle {
     this.reportTransports();
     this.deps.log.debug(`${this.deviceId}/${transport}: transport reconnected`);
     this.deps.recorder?.connection("transportBack", { transport });
+  }
+
+  /**
+   * Ask the device over every live transport whether it still answers at its address — one answer is enough.
+   *
+   * @returns whether any transport got an answer (never rejects)
+   */
+  public async answers(): Promise<boolean> {
+    const asked = await Promise.allSettled(this.live.map(async connection => connection.answers?.()));
+    return asked.some(answer => answer.status === "fulfilled" && answer.value === true);
   }
 
   /** Cancel every per-transport reconnect loop. */

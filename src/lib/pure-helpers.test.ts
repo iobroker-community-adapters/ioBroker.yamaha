@@ -5,6 +5,8 @@ import { YNCA_CATALOG } from "./ynca/catalog";
 import { XML_AMP_CATALOG } from "./xml/catalog";
 import { parseYxcFeatures } from "./yxc/capability";
 import { mapYxcToObjects } from "./yxc/object-mapper";
+import type { DiscoveredDevice } from "./discovery";
+import type { DeviceRecord } from "./types";
 import {
   formDiffers,
   boundsOfCommon,
@@ -506,13 +508,62 @@ describe("mergeDiscovered: receivers of one model without an identity", () => {
     expect(collisions).toEqual(["Büro"]);
   });
 
-  test("a receiver at a new address takes no record another one just answered for", () => {
-    const merged = mergeDiscovered(known, [at("192.168.1.51"), at("192.168.1.70")]);
-    expect(places(merged)).toEqual([
+  const merge = (found: DiscoveredDevice[], answering: string[], records: DeviceRecord[] = known): string[][] =>
+    places(mergeDiscovered(records, found, undefined, new Set(), new Set(answering)));
+  const third = [...places(known), ["rx-v473-3", "192.168.1.70"]];
+
+  test("a receiver at a new address is the one that no longer answers at its old one", () => {
+    const secondMoved = [
       ["rx-v473", "192.168.1.51"],
+      ["rx-v473-2", "192.168.1.70"],
+    ];
+    // The first answered in the same search, or when it was asked.
+    expect(merge([at("192.168.1.51"), at("192.168.1.70")], [])).toEqual(secondMoved);
+    expect(merge([at("192.168.1.70")], ["rx-v473"])).toEqual(secondMoved);
+    expect(merge([at("192.168.1.70")], ["rx-v473-2"])).toEqual([
+      ["rx-v473", "192.168.1.70"],
       ["rx-v473-2", "192.168.1.60"],
-      ["rx-v473-3", "192.168.1.70"],
     ]);
+  });
+
+  test("with every known one answering, or with several silent, it is a new device", () => {
+    expect(merge([at("192.168.1.70")], ["rx-v473", "rx-v473-2"])).toEqual(third);
+    expect(merge([at("192.168.1.70")], [])).toEqual(third);
+  });
+
+  test("a name of its own goes first, unless that device itself still answers", () => {
+    const named = [
+      { id: "Bad", ip: "192.168.1.51", model },
+      { id: "rx-v473", ip: "192.168.1.60", model },
+    ];
+    expect(merge([at("192.168.1.70", "Bad")], [], named)).toEqual([
+      ["Bad", "192.168.1.70"],
+      ["rx-v473", "192.168.1.60"],
+    ]);
+    expect(merge([at("192.168.1.70", "Bad")], ["Bad"], named)).toEqual([
+      ["Bad", "192.168.1.51"],
+      ["rx-v473", "192.168.1.70"],
+    ]);
+  });
+
+  test("a record under a name of its own is no receiver that goes by its model", () => {
+    const named = [{ id: "Bad", ip: "192.168.1.51", model }];
+    expect(merge([at("192.168.1.70")], [], named)).toEqual([
+      ["Bad", "192.168.1.51"],
+      ["rx-v473", "192.168.1.70"],
+    ]);
+  });
+
+  test("one that tells a serial takes no record of one that still answers, nor by its model alone", () => {
+    const serial = { ...at("192.168.1.70"), identity: { serial: "0E897553" } };
+    const added = [...places(known), ["rx-v473-7553", "192.168.1.70"]];
+    expect(merge([serial], ["rx-v473"])).toEqual(added);
+    expect(merge([at("192.168.1.51"), serial], [])).toEqual(added);
+    expect(merge([serial], [])[0]).toEqual(["rx-v473", "192.168.1.70"]);
+  });
+
+  test("two new ones in one search are two devices", () => {
+    expect(merge([at("192.168.1.51"), at("192.168.1.60")], [], [])).toEqual(places(known));
   });
 
   test("alone at a new address it is still found by its name", () => {

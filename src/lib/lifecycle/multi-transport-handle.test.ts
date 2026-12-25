@@ -412,6 +412,22 @@ describe("MultiTransportHandle per-transport reconnect", () => {
     expect(logs.some(line => line.includes("probe exploded"))).toBe(true);
   });
 
+  test("the device answers when any live transport gets an answer", async () => {
+    const ynca = fakeConn("ynca", [state("power", "Power")]);
+    const yxc = fakeConn("yxc", [state("dist.role", "Role")]);
+    const xml = fakeConn("xml", [state("sleep", "Sleep")]);
+    const { handle } = reconnectSetup([ynca, yxc, xml], {});
+    await handle.start();
+    expect(await handle.answers()).toBe(false); // nobody can say so
+    Object.assign(yxc, { answers: () => Promise.reject(new Error("probe exploded")) });
+    Object.assign(xml, { answers: () => Promise.resolve(false) });
+    expect(await handle.answers()).toBe(false);
+    Object.assign(ynca, { answers: () => Promise.resolve(true) });
+    expect(await handle.answers()).toBe(true);
+    ynca.drop();
+    expect(await handle.answers()).toBe(false); // a dropped transport is not asked
+  });
+
   test("an all-down before the supervisor registers is latched and delivered on registration", async () => {
     const ynca = fakeConn("ynca", [state("power", "Power")]);
     const { handle } = reconnectSetup([ynca], {});

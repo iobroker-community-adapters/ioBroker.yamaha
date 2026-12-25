@@ -25,6 +25,7 @@ import {
   type DeviceRow,
   isDottedQuad,
   legacyDeviceRow,
+  couldBe,
   mergeDiscovered,
   neverWrittenStateIds,
   nextDeviceLabel,
@@ -3710,15 +3711,16 @@ class Yamaha extends utils.Adapter {
   }
 
   /**
-   * The one migrated device a stranger of this model may be: proven offline, without a learned
-   * identity, and the only such one. A migrated row is the single device of the previous adapter — the
+   * The one migrated device a stranger of this model may be: asked and silent at its address, without a
+   * learned identity, and the only such one. A migrated row is the single device of the previous adapter — the
    * model is proof enough there. Two of them are none (nothing says which one moved), and a
    * discovered device never qualifies: it carries its identity from its first search on.
    *
    * @param model the model the find advertises
+   * @param answers what the devices asked for this find's sake said (`askAtOldAddresses`)
    * @returns the orphan, or undefined
    */
-  private orphanOfModel(model: string | undefined): DeviceRecord | undefined {
+  private orphanOfModel(model: string | undefined, answers: ReadonlyMap<string, boolean>): DeviceRecord | undefined {
     if (!model) {
       return undefined;
     }
@@ -3726,10 +3728,8 @@ class Yamaha extends utils.Adapter {
       record =>
         record.source === "migrated" &&
         !record.identity &&
-        // Proven offline: an attempt failed and none succeeded since — a row still on its first
-        // attempt is not offline, it is slow.
-        this.failedOnce.has(record.id) &&
-        this.deviceConnected.get(record.id) === false &&
+        // Proven gone, not assumed from "not connected": a row between two attempts may be back already.
+        answers.get(record.id) === false &&
         this.rememberedModelOf(record.id) === model,
     );
     if (orphans.length !== 1) {
@@ -3744,6 +3744,59 @@ class Yamaha extends utils.Adapter {
   }
 
   /**
+   * Ask the running devices a find could be, whether they still answer at their own address. A find that tells no serial
+   * is one of them moved, or another receiver of the same model — nothing in the find says which. Only a device without
+   * identity is asked, and only when a stranger shows up that it could be. Asked before the ids are decided
+   * ({@link inIdOrder}): an answer may take seconds.
+   *
+   * @param found what the network answered
+   * @returns per asked device whether it answered
+   */
+  private async askAtOldAddresses(found: readonly DiscoveredDevice[]): Promise<Map<string, boolean>> {
+    const running = [...this.deviceRecords.values()];
+    const at = (record: DeviceRecord): boolean =>
+      found.some(find => find.ip === record.ip || find.ip === this.resolvedHosts.get(record.id));
+    const { excluded } = await this.stores.read();
+    const strangers = found.filter(
+      find => !this.knownDeviceIps.has(find.ip) && !isExcluded([], excluded, { ...find, id: "" }),
+    );
+    const asked = running.filter(
+      record =>
+        record.source !== "manual" &&
+        !record.identity &&
+        !at(record) &&
+        strangers.some(
+          find =>
+            couldBe(record, find) ||
+            (record.source === "migrated" &&
+              find.model !== undefined &&
+              this.rememberedModelOf(record.id) === find.model),
+        ),
+    );
+    const answers = await Promise.all(asked.map(async ({ id }) => [id, await this.answersAtItsAddress(id)] as const));
+    return new Map(answers);
+  }
+
+  /**
+   * Whether a running device answers at its address now. A connection attempt that takes longer than the cap is talking
+   * to its device — an address nobody answers at ends an attempt within its connect timeouts.
+   *
+   * @param deviceId the device
+   * @returns whether it answers
+   */
+  private async answersAtItsAddress(deviceId: string): Promise<boolean> {
+    let cap: ioBroker.Timeout | undefined;
+    const capped = new Promise<boolean>(resolve => {
+      cap = this.setTimeout(() => resolve(true), REMOVE_SETTLE_CAP_MS);
+    });
+    try {
+      return await Promise.race([this.supervisorById.get(deviceId)?.answers() ?? false, capped]);
+    } finally {
+      this.clearTimeout(cap);
+    }
+  }
+
+  /**
    * Merge what a search (or a single NOTIFY probe) found with the remembered devices, keep the
    * user's decisions in force, persist the result, and hand back what the running set has to
    * be reconciled with. The one path for every find, however it arrived.
@@ -3752,13 +3805,18 @@ class Yamaha extends utils.Adapter {
    * teaches that device its identity; a find whose identity is a MIGRATED device's, at another
    * address, is that device moved (it follows the receiver — nobody typed its address); a find whose
    * identity is a MANUAL device's, elsewhere, is said once and left alone (the typed address is
-   * what the user wants). A stranger of a model an offline, identity-less migrated device remembers
+   * what the user wants). A stranger of a model a silent, identity-less migrated device remembers
    * is that device too, when it is the only such one (`orphanOfModel`).
    *
    * @param found what the network answered
    * @returns the records to reconcile: new/remembered discovered devices, plus moved migrated devices
    */
   private async absorbFinds(found: readonly DiscoveredDevice[]): Promise<DeviceRecord[]> {
+    const answers = await this.askAtOldAddresses(found);
+    if (this.unloading) {
+      return []; // the question outlived the adapter — a closed connection's silence proves nothing
+    }
+    const answering = new Set([...answers].filter(([, there]) => there).map(([id]) => id));
     const running = [...this.deviceRecords.values()];
     // Whether a record sits at an address — its typed one, or what its typed hostname resolves to.
     const at = (record: DeviceRecord, ip: string): boolean =>
@@ -3800,15 +3858,18 @@ class Yamaha extends utils.Adapter {
           .filter(record => record.source === "discovered" && !now.discovered.some(known => known.id === record.id))
           .map(({ source: _source, ...record }) => record);
         const known = [...now.discovered, ...runningFound];
+        // A deleted device that announces itself is out before the merge: it would take another one's record along.
+        const admitted = strangers.filter(find => !isExcluded([], now.excluded, { ...find, id: "" }));
         const merged = mergeDiscovered(
           known,
-          strangers,
+          admitted,
           (dropped, takenId) =>
             this.warnSearchOnce(
               `collision|${dropped}|${takenId}`,
               `discovered device "${dropped}" skipped — its address belongs to device "${takenId}"`,
             ),
           taken,
+          answering,
         );
         // While an exclusion list cannot be read, a find the store does not remember yet may be a device the user deleted
         // — nothing new is taken until the list reads again (review 2026-10-05, A28).
@@ -3849,7 +3910,7 @@ class Yamaha extends utils.Adapter {
             return false;
           }
           if (!known.some(record => record.id === device.id)) {
-            const orphan = this.orphanOfModel(found.find(find => find.ip === device.ip)?.model);
+            const orphan = this.orphanOfModel(found.find(find => find.ip === device.ip)?.model, answers);
             if (orphan) {
               moved.push({ ...orphan, ip: device.ip, identity: device.identity, services: device.services });
               return false;

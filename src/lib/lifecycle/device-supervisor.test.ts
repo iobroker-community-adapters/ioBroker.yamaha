@@ -1,6 +1,7 @@
 import { DeviceSupervisor } from "./device-supervisor";
 import { MultiTransportHandle, type WriteOutcome } from "./multi-transport-handle";
 import type { ObjectDef } from "../catalog/types";
+import type { ConnectionHandle } from "../controller";
 
 /** Flush pending microtasks + one macrotask turn so awaited attempts settle. */
 const tick = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
@@ -464,5 +465,78 @@ describe("DeviceSupervisor — the diagnostics trail", () => {
     supervisor.handleStateChange("living.volume", false, -40);
     supervisor.handleStateChange("living.power", true, false);
     expect(commands).toEqual([{ id: "volume", value: -40, note: "droppedOffline" }]);
+  });
+});
+
+// 2026-12-25: a receiver of one model without a serial shows up at a new address — the known one, moved, or another?
+describe("DeviceSupervisor.answers — does the device answer at its address now?", () => {
+  function supervised(attempt: () => Promise<ConnectionHandle | null>): {
+    supervisor: DeviceSupervisor;
+    attempts: () => number;
+    waiting: Set<number>;
+  } {
+    let attempts = 0;
+    const waiting = new Set<number>();
+    let timer = 0;
+    const supervisor = new DeviceSupervisor({
+      attempt: () => {
+        attempts++;
+        return attempt();
+      },
+      schedule: () => {
+        waiting.add(++timer);
+        return timer;
+      },
+      cancel: handle => void waiting.delete(handle as number),
+      onConnectionChange: () => {},
+      backoff: fastBackoff(),
+      log: silentLog,
+    });
+    return { supervisor, attempts: () => attempts, waiting };
+  }
+  const handle = (there?: boolean): ConnectionHandle => ({
+    onDrop: () => {},
+    handleStateChange: () => {},
+    close: () => {},
+    ...(there === undefined ? {} : { answers: () => Promise.resolve(there) }),
+  });
+
+  test("a standing connection is asked, not believed", async () => {
+    for (const [there, said] of [
+      [true, true],
+      [false, false],
+      [undefined, false],
+    ] as const) {
+      const { supervisor, attempts } = supervised(() => Promise.resolve(handle(there)));
+      supervisor.start();
+      await tick();
+      expect(await supervisor.answers()).toBe(said);
+      expect(attempts()).toBe(1);
+    }
+  });
+
+  test("between two attempts the next one is brought forward — one timer, one attempt at a time", async () => {
+    let there: ConnectionHandle | null = null;
+    const { supervisor, attempts, waiting } = supervised(() => Promise.resolve(there));
+    supervisor.start();
+    await tick();
+    expect(waiting.size).toBe(1);
+    expect(await supervisor.answers()).toBe(false);
+    expect([attempts(), waiting.size]).toEqual([2, 1]);
+    there = handle();
+    expect(await Promise.all([supervisor.answers(), supervisor.answers()])).toEqual([true, true]);
+    expect([attempts(), waiting.size]).toEqual([3, 0]);
+  });
+
+  test("an attempt in flight is waited for; a closed supervisor asks nothing", async () => {
+    let finish: (connected: ConnectionHandle | null) => void = () => {};
+    const { supervisor, attempts } = supervised(() => new Promise(resolve => (finish = resolve)));
+    supervisor.start();
+    const said = supervisor.answers();
+    finish(handle());
+    expect(await said).toBe(true);
+    supervisor.close();
+    expect(await supervisor.answers()).toBe(false);
+    expect(attempts()).toBe(1);
   });
 });

@@ -69,6 +69,13 @@ export interface ConnectionHandle {
    */
   capture?(): Promise<HandleCapture>;
   /**
+   * Ask the device now whether it still answers at this connection's address — a connection counts as standing for a
+   * while after its device left (optional — a handle without it has no answer to show).
+   *
+   * @returns whether the device answered (never rejects)
+   */
+  answers?(): Promise<boolean>;
+  /**
    * Resolves once nothing this connection started writes any more (optional — a handle without it writes
    * nothing after close). Called after {@link close}: the supervisor waits for it before the device is deleted.
    *

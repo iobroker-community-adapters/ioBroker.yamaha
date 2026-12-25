@@ -782,7 +782,7 @@ describe("XmlDeviceController object tree and drop handling", () => {
     await s.controller.start();
     const drops: Array<Error | undefined> = [];
     s.controller.onDrop(reason => drops.push(reason));
-    await s.controller.verifyAlive();
+    expect(await s.controller.verifyAlive()).toBe(true);
     expect(drops).toHaveLength(0);
     let asked = 0;
     s.client.getStatus = (): Promise<BasicStatus> => {

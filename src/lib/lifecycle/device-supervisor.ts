@@ -102,6 +102,27 @@ export class DeviceSupervisor {
     return Promise.all([this.inFlight, this.draining]).then(() => undefined);
   }
 
+  /**
+   * Whether the device answers at its address NOW. A standing connection is asked, for it outlives a device that moved
+   * away; without one the connection attempt is the question — the one in flight, or the next one brought forward.
+   *
+   * @returns whether the device answered (never rejects)
+   */
+  public async answers(): Promise<boolean> {
+    if (this.handle) {
+      return (await this.handle.answers?.()) ?? false;
+    }
+    if (this.closed) {
+      return false;
+    }
+    if (!this.inFlight) {
+      this.retry.cancel();
+      this.runAttempt();
+    }
+    await this.inFlight;
+    return this.handle !== undefined;
+  }
+
   private runAttempt(): void {
     const attempt = this.attemptOnce();
     this.inFlight = attempt;

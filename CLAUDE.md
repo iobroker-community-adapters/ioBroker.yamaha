@@ -131,6 +131,10 @@ durch `YNCA_CONNECTIONS`, M-SEARCH durch `SSDP_SENDS`.
   Reihe wird nie auf `serializedMerge` gewartet, denn der Abgleich wartet auf sie.
 - **Ein Gerät ist seine Seriennummer oder MAC** (`device-identity.ts`), nicht Name oder Adresse; Nummern aus lauter Nullen zählen nicht.
   Meldet ein Receiver keine von beiden, entscheidet seine Adresse, wenn Modell oder Name dazu passen (`sitsAt`), erst dann der Name.
+- **Umgezogen oder ein zweiter?** Taucht ein Receiver ohne Kennung an einer neuen Adresse auf, werden die in Frage kommenden Geräte an
+  ihrer alten Adresse gefragt (`askAtOldAddresses`, über die laufende Verbindung), denn „verbunden“ gilt nach einem Umzug noch eine Weile.
+  Umgezogen ist das eine, das nicht mehr antwortet; schweigt keines oder mehr als eines, ist es ein neues Gerät. Ein eigener Name (nicht
+  das Modell) geht vor. Die Frage steht vor `inIdOrder`, denn eine Antwort kann Sekunden dauern.
 - **Drei Herkünfte:** `manual` (getippte Adresse gilt, nur eine Warnung), `migrated` (Zeile aus 0.5.4) und `discovered` folgen dem
   Gerät. `absorbFinds` ist der eine Weg für jeden Fund; eine Suche läuft nie vor den getippten Geräten.
 - **Offline ist ein Zustand, keine Logzeile.** Reißt ein Protokoll ab, werden die anderen sofort gefragt (`verifyAlive`); ein reines

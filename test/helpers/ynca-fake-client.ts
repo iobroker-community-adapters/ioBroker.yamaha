@@ -36,6 +36,8 @@ export class FakeClient implements YncaClientLike {
   public sent: FakeMessage[] = [];
   public closed = false;
   public keepaliveStarted = false;
+  /** Whether the device still answers over this connection. */
+  public there = true;
   public capabilities: YncaCapabilities = { model: "", subunits: {} };
   /**
    * When set, an AVAIL-only request list (the probe pass) is answered with exactly these subunits; unset, every
@@ -149,6 +151,11 @@ export class FakeClient implements YncaClientLike {
 
   /** The fake never drops. */
   public onDrop(): void {}
+
+  /** @returns what the test set in `there` */
+  public answers(): Promise<boolean> {
+    return Promise.resolve(this.there);
+  }
 
   /** Recorded only. */
   public startKeepalive(): void {

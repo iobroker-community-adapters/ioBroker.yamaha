@@ -23,7 +23,7 @@ export class PollDropDetector {
    */
   private readonly latch = new DropLatch();
   /** The liveness question in flight — later askers ride on it. */
-  private aliveCheck: Promise<void> | undefined;
+  private aliveCheck: Promise<boolean> | undefined;
 
   /**
    * @param maxFailures consecutive failed polls before the device counts as gone
@@ -61,15 +61,16 @@ export class PollDropDetector {
    * copy each, and the copies had already drifted apart (review 2026-10-05, E).
    *
    * @param ask the one question — true when the device answered; false or a rejection when it did not
-   * @returns settles once the question is answered (never rejects)
+   * @returns whether the device answered (never rejects)
    */
-  public verify(ask: () => Promise<boolean>): Promise<void> {
+  public verify(ask: () => Promise<boolean>): Promise<boolean> {
     this.aliveCheck ??= ask()
       .catch(() => false)
       .then(alive => {
         if (!alive) {
           this.report("liveness check unanswered");
         }
+        return alive;
       })
       .finally(() => {
         this.aliveCheck = undefined;

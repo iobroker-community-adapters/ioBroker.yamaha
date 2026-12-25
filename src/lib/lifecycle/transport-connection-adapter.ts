@@ -33,7 +33,9 @@ export interface AdaptedController {
   /** The firmware version the controller read on this connection. */
   firmware?(): string | undefined;
   /** Ask the device once, now; report a drop if it does not answer (the polled transports). */
-  verifyAlive?(): Promise<void>;
+  verifyAlive?(): Promise<boolean>;
+  /** Ask the device once, now, and only say whether it answered (the transport with a socket). */
+  answers?(): Promise<boolean>;
   /** Close the connection. */
   close(): void;
 }
@@ -272,6 +274,11 @@ export class TransportConnectionAdapter implements TransportConnection {
   /** Forward the handle's liveness question to a controller that can answer it. */
   public async verifyAlive(): Promise<void> {
     await this.controller?.verifyAlive?.();
+  }
+
+  /** @returns whether the device answers a question over this transport now */
+  public async answers(): Promise<boolean> {
+    return (await (this.controller?.answers?.() ?? this.controller?.verifyAlive?.())) ?? false;
   }
 
   /** Close the controller (synchronous — safe from onUnload). */

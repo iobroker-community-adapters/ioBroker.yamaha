@@ -174,7 +174,7 @@ describe("TransportConnectionAdapter within a session (2.7.0 re-collect)", () =>
 
 describe("TransportConnectionAdapter — verifyAlive", () => {
   test("forwards verifyAlive to a controller that has one, and is a no-op for one that has not", async () => {
-    const verify = vi.fn(() => Promise.resolve());
+    const verify = vi.fn(() => Promise.resolve(true));
     const withProbe = new TransportConnectionAdapter("yxc", "living", () => {});
     withProbe.bind({
       start: () => Promise.resolve(true),
@@ -331,5 +331,22 @@ describe("TransportConnectionAdapter — what the handle asks of a controller (2
     await expect(adapter.handleWrite("power", true)).resolves.toBe("unclear");
     expect(adapter.readComplete()).toBe(true);
     expect(adapter.firmware()).toBeUndefined();
+  });
+});
+
+describe("TransportConnectionAdapter — answers", () => {
+  const controller = { start: () => Promise.resolve(true), handleWrite: () => {}, onDrop: () => {}, close: () => {} };
+
+  test("asks the controller's own question, else its liveness check; one that has neither shows no answer", async () => {
+    const said = async (part: object): Promise<boolean> => {
+      const adapter = new TransportConnectionAdapter("ynca", "living", () => {});
+      adapter.bind({ ...controller, ...part });
+      return adapter.answers();
+    };
+    expect(await said({ answers: () => Promise.resolve(true) })).toBe(true);
+    expect(await said({ answers: () => Promise.resolve(false) })).toBe(false);
+    expect(await said({ verifyAlive: () => Promise.resolve(true) })).toBe(true);
+    expect(await said({ verifyAlive: () => Promise.resolve(false) })).toBe(false);
+    expect(await said({})).toBe(false);
   });
 });

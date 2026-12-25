@@ -67,7 +67,7 @@ describe("PollDropDetector.verify — one liveness question for MusicCast and XM
     const first = detector.verify(ask);
     const second = detector.verify(ask);
     answer(false);
-    await Promise.all([first, second]);
+    expect(await Promise.all([first, second])).toEqual([false, false]);
     expect(asked).toBe(1);
     expect(reasons).toEqual(["liveness check unanswered"]);
   });
@@ -76,9 +76,9 @@ describe("PollDropDetector.verify — one liveness question for MusicCast and XM
     const detector = new PollDropDetector();
     const reasons: Array<string | undefined> = [];
     detector.onDrop(reason => reasons.push(reason?.message));
-    await detector.verify(() => Promise.resolve(true));
+    expect(await detector.verify(() => Promise.resolve(true))).toBe(true);
     expect(reasons).toEqual([]);
-    await detector.verify(() => Promise.reject(new Error("socket hang up")));
+    expect(await detector.verify(() => Promise.reject(new Error("socket hang up")))).toBe(false);
     expect(reasons).toEqual(["liveness check unanswered"]);
   });
 });

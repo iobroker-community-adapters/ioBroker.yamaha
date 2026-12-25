@@ -573,12 +573,17 @@ interface FakeHandle extends ConnectionHandle {
   drop(reason?: Error): void;
   changes: Array<{ id: string; ack: boolean; value: unknown }>;
   closed: number;
+  /** Whether the device still answers at this connection's address. */
+  there: boolean;
+  answers(): Promise<boolean>;
 }
 function fakeHandle(): FakeHandle {
   let onDrop: (reason?: Error) => void = () => undefined;
   const h: FakeHandle = {
     changes: [],
     closed: 0,
+    there: true,
+    answers: vi.fn(() => Promise.resolve(h.there)),
     onDrop: cb => {
       onDrop = cb;
     },
@@ -725,9 +730,10 @@ function foundOf(i: ReturnType<typeof internalOf>): DeviceRecord[] {
  * @param opts which device ids fail to connect or never answer
  * @param opts.failIds Device ids whose fake attempt reports failure
  * @param opts.hangIds Device ids whose fake attempt never answers (stays pending)
+ * @param opts.leftIps Addresses a device connected at once and left since — nobody answers there any more
  * @returns the context
  */
-function build(opts: { failIds?: string[]; hangIds?: string[] } = {}): Ctx {
+function build(opts: { failIds?: string[]; hangIds?: string[]; leftIps?: string[] } = {}): Ctx {
   const i = internalOf(new Yamaha());
   const calls: AttemptCall[] = [];
   const handles: FakeHandle[] = [];
@@ -740,6 +746,7 @@ function build(opts: { failIds?: string[]; hangIds?: string[] } = {}): Ctx {
       return new Promise<null>(() => undefined); // an attempt that never answers
     }
     const h = fakeHandle();
+    h.there = !opts.leftIps?.includes(device.ip);
     handles.push(h);
     return Promise.resolve(h);
   });
@@ -758,9 +765,13 @@ function build(opts: { failIds?: string[]; hangIds?: string[] } = {}): Ctx {
  * @param opts   which device ids fail to connect or never answer
  * @param opts.failIds Device ids whose fake attempt reports failure
  * @param opts.hangIds Device ids whose fake attempt never answers (stays pending)
+ * @param opts.leftIps Addresses a device connected at once and left since — nobody answers there any more
  * @returns the context
  */
-function setup(config: Record<string, unknown> = {}, opts: { failIds?: string[]; hangIds?: string[] } = {}): Ctx {
+function setup(
+  config: Record<string, unknown> = {},
+  opts: { failIds?: string[]; hangIds?: string[]; leftIps?: string[] } = {},
+): Ctx {
   const { entered = [{ name: "Living room", ip: "192.168.1.10" }], ...native } = config;
   const ctx = build(opts);
   ctx.i.config = native;
@@ -822,9 +833,10 @@ const flushPatches = async (ctx: Ctx): Promise<void> => {
  * @param opts which device ids fail to connect or never answer
  * @param opts.failIds Device ids whose fake attempt reports failure
  * @param opts.hangIds Device ids whose fake attempt never answers (stays pending)
+ * @param opts.leftIps Addresses a device connected at once and left since — nobody answers there any more
  * @returns the next start, not yet run
  */
-function nextStart(prev: Ctx, opts: { failIds?: string[]; hangIds?: string[] } = {}): Ctx {
+function nextStart(prev: Ctx, opts: { failIds?: string[]; hangIds?: string[]; leftIps?: string[] } = {}): Ctx {
   const native = (prev.i.foreignObjects.get("system.adapter.yamaha.0")?.native ?? {}) as Record<string, unknown>;
   const next = build(opts);
   next.i.config = Object.fromEntries(Object.entries(native).filter(([, v]) => v !== null && v !== undefined));
@@ -1281,7 +1293,7 @@ describe("Yamaha auto-discovery", () => {
     // the device stayed offline for good — the id, not the address, is the device.
     mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
     mocks.discoverYamaha.mockResolvedValue([{ ip: "192.168.1.99", name: "RX-V685" }]);
-    const ctx = setup({ entered: [] });
+    const ctx = setup({ entered: [] }, { leftIps: ["192.168.1.20"] });
     await ctx.i.onReady();
     await flush();
     expect(ctx.calls.map(c => c.device.ip)).toEqual(["192.168.1.20", "192.168.1.99"]);
@@ -1613,6 +1625,10 @@ describe("Yamaha auto-discovery", () => {
         { ip: "192.168.1.20", name: "Yamaha RX-V6a", model: "RX-V6A", identity: v6a },
       ]);
       await ctx.i.onReady();
+      await flush();
+      // The search waits for the attempt, 30 seconds at most — one that runs longer is talking to its device.
+      expect(foundOf(ctx.i)).toEqual([]);
+      ctx.i.setTimeout.mock.calls.find(c => c[1] === 30000)![0]();
       await flush();
       expect(foundOf(ctx.i)).toEqual([{ id: "rx-v6a-2c3d", ip: "192.168.1.20", identity: v6a, model: "RX-V6A" }]);
       expect(ctx.calls.filter(c => c.device.id === "192_168_1_10").every(c => c.device.ip === "192.168.1.10")).toBe(
@@ -2398,7 +2414,7 @@ describe("Yamaha auto-discovery", () => {
   it("arms the search again for a remembered device the background search moved to a new address", async () => {
     mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
     mocks.discoverYamaha.mockResolvedValue([{ ip: "192.168.1.30", name: "RX-V685" }]);
-    const ctx = setup({ entered: [] });
+    const ctx = setup({ entered: [] }, { leftIps: ["192.168.1.20"] });
     await ctx.i.onReady();
     await flush();
     // The move restarted the device at the new address (second attempt for the same id).
@@ -3022,7 +3038,7 @@ describe("Yamaha stale-object cleanup", () => {
       { ip: "192.168.1.25", name: "RX-V685" },
       { ip: "192.168.1.30", name: "WX-030" },
     ]);
-    const ctx = setup({ entered: [] });
+    const ctx = setup({ entered: [] }, { leftIps: ["192.168.1.20"] });
     await ctx.i.onReady();
     await flush();
     expect(foundOf(ctx.i)).toEqual([{ id: "RX-V685", ip: "192.168.1.25" }]);
@@ -6583,6 +6599,141 @@ describe("two receivers of one model without a serial never become one", () => {
     for (const id of ["rx-v473", "rx-v473-2"]) {
       expect(next.i.objects.get(`${id}.volume`)?.common).toMatchObject({ custom: { "history.0": { enabled: true } } });
     }
+  });
+
+  // 2026-12-25: a receiver without a serial that shows up ALONE — by its announcement or as a search's only answer — was
+  // taken for the first one of its name: that one's tree moved to the newcomer, recordings included.
+  describe("a receiver of a known model that shows up alone at a new address", () => {
+    const second = { ip: "192.168.1.60", name: model, model };
+    const fresh = { ip: "192.168.1.70", name: model, model };
+    type Find = typeof fresh;
+    const places = (ctx: Ctx): string[][] => foundOf(ctx.i).map(({ id, ip }) => [id, ip]);
+
+    async function running(...ips: string[]): Promise<Ctx> {
+      mocks.found = ips.map((ip, n) => ({ id: n === 0 ? "rx-v473" : `rx-v473-${n + 1}`, ip, model }));
+      const ctx = setup({ entered: [], discovery: "always" });
+      ctx.i.rememberedModelOf = () => model;
+      await ctx.i.onReady();
+      await flush();
+      return ctx;
+    }
+
+    async function announces(ctx: Ctx, find: Find): Promise<void> {
+      mocks.probeDescription.mockResolvedValue(find);
+      ctx.i.onSsdpAlive({ nts: "alive", location: `http://${find.ip}/d.xml` }, find.ip);
+      await flush();
+    }
+
+    async function searched(ctx: Ctx, ...finds: Find[]): Promise<void> {
+      mocks.discoverYamaha.mockResolvedValue(finds);
+      await ctx.i.discoverAdditionalDevices(ctx.i.pushReceiver);
+      await flush();
+    }
+
+    const ways: Array<[string, (ctx: Ctx, find: Find) => Promise<void>]> = [
+      ["by its announcement", announces],
+      ["as the search's only answer", searched],
+    ];
+
+    it.each(ways)("%s: the running first one keeps its address, the newcomer gets its own id", async (_way, shows) => {
+      const ctx = await running(bad.ip);
+      await shows(ctx, fresh);
+      expect(places(ctx)).toEqual([
+        ["rx-v473", bad.ip],
+        ["rx-v473-2", fresh.ip],
+      ]);
+      expect(ctx.calls.map(({ device }) => [device.id, device.ip])).toEqual([
+        ["rx-v473", bad.ip],
+        ["rx-v473-2", fresh.ip],
+      ]);
+    });
+
+    it.each(ways)("%s: of two known ones the one that no longer answers has moved", async (_way, shows) => {
+      const ctx = await running(bad.ip, second.ip);
+      ctx.handles[1].there = false;
+      await shows(ctx, fresh);
+      expect(places(ctx)).toEqual([
+        ["rx-v473", bad.ip],
+        ["rx-v473-2", fresh.ip],
+      ]);
+    });
+
+    it.each(ways)("%s: a single one moves with its tree while its old connection still counts", async (_way, shows) => {
+      const ctx = await running(bad.ip);
+      withValue(ctx, "rx-v473", 11);
+      ctx.handles[0].there = false;
+      expect(ctx.i.states.get("rx-v473.info.connection")?.val).toBe(true);
+      await shows(ctx, fresh);
+      expect(standing(ctx)).toEqual([["rx-v473", fresh.ip, 11]]);
+      expect(ctx.i.objects.get("rx-v473.volume")?.common).toMatchObject({ custom: { "history.0": { enabled: true } } });
+    });
+
+    it("a receiver between two attempts is asked, not taken for gone", async () => {
+      const ctx = await running(bad.ip, second.ip);
+      // A power cut took both; the first is back and waits for its next attempt, the second got a new address.
+      ctx.handles[0].drop();
+      ctx.handles[1].drop();
+      const connect = mocks.attemptDevice.getMockImplementation()!;
+      mocks.attemptDevice.mockImplementation((device: AttemptCall["device"], deps: AttemptCall["deps"]) =>
+        device.ip === second.ip ? Promise.resolve(null) : connect(device, deps),
+      );
+      await announces(ctx, fresh);
+      expect(places(ctx)).toEqual([
+        ["rx-v473", bad.ip],
+        ["rx-v473-2", fresh.ip],
+      ]);
+    });
+
+    it("known addresses and other models ask nobody", async () => {
+      const ctx = await running(bad.ip);
+      await searched(ctx, bad, { ip: "192.168.1.80", name: "Küche", model: "WX-030" });
+      expect(ctx.handles[0].answers).not.toHaveBeenCalled();
+    });
+
+    it("a deleted one takes no record along when it announces itself", async () => {
+      const ctx = await running(bad.ip, second.ip);
+      await managerOf(ctx).deleteDevice("rx-v473-2");
+      ctx.handles[0].there = false;
+      await searched(ctx, second);
+      expect(places(ctx)).toEqual([["rx-v473", bad.ip]]);
+      expect(ctx.handles[0].answers).not.toHaveBeenCalled(); // it announces itself again and again
+    });
+
+    it("the adapter stopping while the question runs writes nothing", async () => {
+      const ctx = await running(bad.ip);
+      let answer: (there: boolean) => void = () => undefined;
+      ctx.handles[0].answers = () => new Promise(resolve => (answer = resolve));
+      await announces(ctx, fresh);
+      await new Promise<void>(resolve => ctx.i.onUnload(resolve));
+      answer(true);
+      await flush();
+      expect(places(ctx)).toEqual([["rx-v473", bad.ip]]);
+    });
+
+    it("a receiver taken over from 0.5.4 moves with its tree while its old connection still counts", async () => {
+      const ctx = setup({ entered: [{ name: bad.ip, ip: bad.ip }], discovery: "always" });
+      ctx.i.rememberedModelOf = () => model;
+      await ctx.i.onReady();
+      await flush();
+      ctx.handles[0].there = false;
+      await announces(ctx, fresh);
+      expect(listsOf(ctx.i).entered.map(({ ip }) => ip)).toEqual([fresh.ip]);
+      expect(places(ctx)).toEqual([]);
+    });
+
+    it("a receiver taken over from 0.5.4 that is back at its address hands its tree to nobody", async () => {
+      const ctx = setup({ entered: [{ name: bad.ip, ip: bad.ip }], discovery: "always" });
+      ctx.i.rememberedModelOf = () => model;
+      const connect = mocks.attemptDevice.getMockImplementation()!;
+      mocks.attemptDevice.mockResolvedValueOnce(null);
+      await ctx.i.onReady();
+      await flush();
+      mocks.attemptDevice.mockImplementation(connect);
+      await announces(ctx, fresh);
+      expect(listsOf(ctx.i).entered.map(({ ip }) => ip)).toEqual([bad.ip]);
+      // `rx-v473` is what the first one's own id decision claims for the next start.
+      expect(places(ctx)).toEqual([["rx-v473-2", fresh.ip]]);
+    });
   });
 
   // The device object of a deleted device stays while the user's deletion options keep a recording below it. It holds no

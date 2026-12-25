@@ -985,8 +985,10 @@ export class YxcDeviceController {
    * not after the third unanswered liveness question. One probe for a burst of askers (failed
    * writes, the multi-transport handle after another transport dropped): the second and later
    * ones ride on the first.
+   *
+   * @returns whether the device answered
    */
-  public verifyAlive(): Promise<void> {
+  public verifyAlive(): Promise<boolean> {
     return this.dropDetector.verify(() => this.refreshZone(this.zones[0] ?? "main"));
   }
 

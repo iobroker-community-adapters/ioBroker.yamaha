@@ -69,6 +69,14 @@ describe("YncaDeviceController", () => {
     expect(client.keepaliveStarted).toBe(true);
   });
 
+  test("the question whether the device still answers goes to its one connection", async () => {
+    const client = new FakeClient();
+    const controller = new YncaDeviceController("dev", makeDeps(client).deps);
+    expect(await controller.answers()).toBe(true);
+    client.there = false;
+    expect(await controller.answers()).toBe(false);
+  });
+
   test("start creates the object tree from the swept capabilities", async () => {
     const client = new FakeClient();
     client.capabilities = { model: "RX-A810", subunits: { MAIN: { PWR: "On", VOL: "-30.0" } } };

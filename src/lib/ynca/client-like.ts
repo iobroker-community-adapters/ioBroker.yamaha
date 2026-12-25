@@ -46,6 +46,8 @@ export interface YncaClientLike {
   onUnknownLine(handler: (line: string) => void): void;
   /** Ask, without changing anything, whether the device knows some functions. */
   probeKnown(subunit: string, funcs: readonly string[]): Promise<Record<string, "known" | "undefined" | "unclear">>;
+  /** Ask the device once, now, over this connection: whether anything comes back. */
+  answers(): Promise<boolean>;
   /** Start the keepalive poll — called after the init sweep, not on connect. */
   startKeepalive(): void;
   /** Close the connection synchronously. */

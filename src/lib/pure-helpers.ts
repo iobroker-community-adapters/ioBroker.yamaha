@@ -196,6 +196,10 @@ export function unionDevices(manual: readonly DeviceRecord[], discovered: readon
  * (2.x derived the id from the advertised name and skipped the second device outright). The id
  * is decided once and stored; a later find never derives it again.
  *
+ * Receivers of one model that tell no identity share their name, so the name does not say which one shows up at a new
+ * address: it is the ONE of them that no longer answers at its old address, and a new device when none or several are
+ * silent. A name of its own goes first. A record whose device still answers where it is never moves by a name.
+ *
  * A genuine clash remains a clash: a DIFFERENT device sitting on an address another
  * record already claims is skipped and reported through `onCollision`, so a missing
  * device is explainable rather than silent.
@@ -204,6 +208,7 @@ export function unionDevices(manual: readonly DeviceRecord[], discovered: readon
  * @param found the devices discovered this run
  * @param onCollision called with the dropped device's name/ip and the clashing id
  * @param reserved ids held by devices outside the store (the table rows) — never handed out
+ * @param answering ids of the records whose device was asked and still answers at its address
  * @returns the merged records, one per device id
  */
 export function mergeDiscovered(
@@ -211,6 +216,7 @@ export function mergeDiscovered(
   found: DiscoveredDevice[],
   onCollision?: (dropped: string, takenId: string) => void,
   reserved: ReadonlySet<string> = new Set(),
+  answering: ReadonlySet<string> = new Set(),
 ): DeviceRecord[] {
   const byId = new Map<string, DeviceRecord>();
   for (const device of known) {
@@ -226,8 +232,9 @@ export function mergeDiscovered(
   // not to whichever same-named device sorted first (review 2026-10-05, A33).
   const knownIps = new Set([...byId.values()].map(record => record.ip));
   const atKnown = (device: DiscoveredDevice): number => (knownIps.has(device.ip) ? 0 : 1);
-  // The records a find of this search already answered for: a second receiver of the same name is another one.
-  const answered = new Set<DeviceRecord>();
+  // The records whose device is where it was: asked beforehand, or a find of this search already answered for it. A
+  // second receiver of the same name is another one.
+  const settled = new Set([...byId.values()].filter(record => answering.has(record.id)));
   const ordered = [...found].sort((a, b) => atKnown(a) - atKnown(b) || sortKey(a).localeCompare(sortKey(b)));
   for (const device of ordered) {
     const label = device.name || device.ip;
@@ -246,10 +253,14 @@ export function mergeDiscovered(
       (byName.identity === undefined || device.identity !== undefined);
     const ipOwner = [...byId.values()].find(record => record.ip === device.ip);
     const atOwnAddress = ipOwner && sitsAt(ipOwner, device, byName) ? ipOwner : undefined;
-    const named = nameMatches && (device.identity !== undefined || !answered.has(byName)) ? byName : undefined;
-    const remembered = twin ?? atOwnAddress ?? named;
+    const nameTells = device.identity !== undefined || hasNameOfItsOwn(device);
+    const named = nameMatches && nameTells && !settled.has(byName) ? byName : undefined;
+    const silent = device.identity
+      ? []
+      : [...byId.values()].filter(record => !settled.has(record) && couldBe(record, device));
+    const remembered = twin ?? atOwnAddress ?? named ?? (silent.length === 1 ? silent[0] : undefined);
     if (remembered) {
-      answered.add(remembered);
+      settled.add(remembered);
       // Same device, possibly at a new address — carry the address over, keep the id.
       remembered.ip = device.ip;
       const identity = mergeIdentity(remembered.identity, device.identity);
@@ -272,15 +283,43 @@ export function mergeDiscovered(
       { model: device.model, identity: device.identity, name: device.name, ip: device.ip },
       new Set([...byId.keys(), ...reserved]),
     );
-    byId.set(id, {
+    const added: DeviceRecord = {
       id,
       ip: device.ip,
       ...(device.identity ? { identity: device.identity } : {}),
       ...(device.model ? { model: device.model } : {}),
       ...(device.services ? { services: device.services } : {}),
-    });
+    };
+    byId.set(id, added);
+    settled.add(added);
   }
   return [...byId.values()];
+}
+
+/**
+ * Whether a find carries a name its owner gave it: receivers advertise their model as long as nobody named them.
+ *
+ * @param device the find
+ * @returns whether the name says which device it is
+ */
+function hasNameOfItsOwn(device: DiscoveredDevice): boolean {
+  return idSegment(device.name || device.ip) !== idSegment(device.model ?? "");
+}
+
+/**
+ * Whether a record without identity goes by what a find tells, its name or its model. Such a find may be that device at
+ * a new address, or another one of the same model — only the record's own address tells: does the device still answer?
+ *
+ * @param record the remembered device
+ * @param device the find
+ * @returns whether the find could be the record's device
+ */
+export function couldBe(record: DeviceRecord, device: DiscoveredDevice): boolean {
+  const label = device.name || device.ip;
+  return (
+    record.identity === undefined &&
+    (record.id === sanitizeId(label) || comesFrom(record.id, label) || comesFrom(record.id, device.model))
+  );
 }
 
 /**
@@ -305,8 +344,7 @@ function sitsAt(record: DeviceRecord, device: DiscoveredDevice, byName: DeviceRe
   if (comesFrom(record.id, label) || comesFrom(record.id, device.model)) {
     return true;
   }
-  const nameIsItsOwn = idSegment(label) !== idSegment(device.model ?? "");
-  return record.model !== undefined && device.model !== undefined && !(byName && nameIsItsOwn);
+  return record.model !== undefined && device.model !== undefined && !(byName && hasNameOfItsOwn(device));
 }
 
 /**

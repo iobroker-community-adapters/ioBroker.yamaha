@@ -417,6 +417,51 @@ describe("YncaClient", () => {
     }
   });
 
+  describe("answers — does the device still answer over this connection?", () => {
+    beforeEach(() => void vi.useFakeTimers());
+    afterEach(() => void vi.useRealTimers());
+
+    async function asked(): Promise<{ client: YncaClient; socket: FakeSocket; said: boolean[] }> {
+      const { factory, sockets } = fixtureFactory();
+      const client = new YncaClient("1.2.3.4", testTimers, testGate(), factory);
+      void client.connect();
+      sockets[0].emitConnect();
+      const said: boolean[] = [];
+      void client.answers().then(there => said.push(there));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sockets[0].written).toEqual(["@SYS:MODELNAME=?\r\n"]);
+      return { client, socket: sockets[0], said };
+    }
+
+    test("any line is the answer", async () => {
+      const { client, socket, said } = await asked();
+      socket.emitData("@UNDEFINED\r\n");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(said).toEqual([true]);
+      client.close();
+    });
+
+    test("silence is none — after five seconds, and the socket stays for the keepalive to judge", async () => {
+      const { client, socket, said } = await asked();
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(said).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(said).toEqual([false]);
+      expect(socket.destroyed).toBe(false);
+      client.close();
+    });
+
+    test("a drop ends the question at once, and a dropped connection is not asked", async () => {
+      const { client, socket, said } = await asked();
+      socket.emitClose();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(said).toEqual([false]);
+      await expect(client.answers()).resolves.toBe(false);
+      expect(socket.written).toHaveLength(1);
+      client.close();
+    });
+  });
+
   test("cancels the keepalive on drop and on close, so no timer outlives the connection", () => {
     vi.useFakeTimers();
     try {
