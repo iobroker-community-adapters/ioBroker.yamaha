@@ -120,8 +120,13 @@ durch `YNCA_CONNECTIONS`, M-SEARCH durch `SSDP_SENDS`.
 
 - **Id** (`device-id.ts`, Y-09): einmal festgelegt, die Objekt-Id des Geräteobjekts. Der Umzug alter Ids läuft in `onReady` vor dem
   Verbinden über den Flotten-Master `moveDatapoints`; was der Start nicht entscheiden kann, merkt sich `native.nextId` für den nächsten
-  Start, nie ein eigener Neustart. Journale von 3.0.0 bis 3.4.0 haben keinen Namensraum: `moveStore` lehnt ein Ziel außerhalb der
-  Instanz ab, die Id wird neu entschieden.
+  Start, nie ein eigener Neustart.
+- **Angefangene Umzüge zuerst** (`resumeOpenMoves`, vor dem Lesen des Baums; scheitert das, scheitert der Start). Davor fällt jeder
+  Vermerk, dessen Ziel ein anderes Gerät ist (`dropForeignJournals`): 3.0.0 bis 3.4.0 konnten ihn für eine schon vergebene Id schreiben,
+  und der Master führte die zwei Geräte sonst zusammen. Andere Kennung, oder zwei Plätze in der Liste mit verschiedener Adresse.
+- **Ein Umzug, der offen bleibt,** gehört dem nächsten Start: Unter seinen Ids (`openMoves`) wird nichts angelegt, umgezogen oder
+  gelöscht, das Gerät läuft unter der alten weiter (`restingIds` laufen nicht). Ist das Ziel belegt (`blocked`), fällt `nextId`, und
+  der nächste Kontakt entscheidet neu. Abgeschlossen (`settledDevice`, Profil) wird ein Gerät erst nach dem Löschen der alten Ids.
 - **Die Geräteliste steht in den Geräteobjekten** (`native.entered` getippt, `native.found` gefunden, `lib/device-list.ts`); eine
   Änderung startet die Instanz nicht neu. `excluded.json`/`ignored.json` liegen im Datenordner; `discovered.json` liest nur die einmalige
   Übernahme. Solange sie nicht ganz gelang, wird kein Gerätebaum gelöscht.
@@ -131,7 +136,7 @@ durch `YNCA_CONNECTIONS`, M-SEARCH durch `SSDP_SENDS`.
   Reihe wird nie auf `serializedMerge` gewartet, denn der Abgleich wartet auf sie.
 - **Ein Gerät ist seine Seriennummer oder MAC** (`device-identity.ts`), nicht Name oder Adresse; Nummern aus lauter Nullen zählen nicht.
   Meldet ein Receiver keine von beiden, entscheidet seine Adresse, wenn Modell oder Name dazu passen (`sitsAt`), erst dann der Name.
-- **Umgezogen oder ein zweiter?** Taucht ein Receiver ohne Kennung an einer neuen Adresse auf, werden die in Frage kommenden Geräte an
+- **Umgezogen oder ein zweiter?** Taucht ein Receiver ohne bekannte Kennung an einer neuen Adresse auf, werden die in Frage kommenden Geräte an
   ihrer alten Adresse gefragt (`askAtOldAddresses`, über die laufende Verbindung), denn „verbunden“ gilt nach einem Umzug noch eine Weile.
   Umgezogen ist das eine, das nicht mehr antwortet; schweigt keines oder mehr als eines, ist es ein neues Gerät. Ein eigener Name (nicht
   das Modell) geht vor. Die Frage steht vor `inIdOrder`, denn eine Antwort kann Sekunden dauern.

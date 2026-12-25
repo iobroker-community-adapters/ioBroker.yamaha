@@ -7,17 +7,15 @@ import { join } from "node:path";
 // exactly two tabs, and the main tab is called "Configuration" as in govee (krobi 2026-10-05 22:47 "the main part is
 // called configuration (as in govee), exactly so wanted with 2 tabs").
 
-vi.mock("@iobroker/adapter-core", () => ({
-  Adapter: class {
-    public log = { silly: vi.fn(), debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-    public namespace = "yamaha.0";
-    public config: Record<string, unknown> = {};
-    public on = vi.fn();
-    constructor(_opts: unknown) {}
-  },
-  I18n: { init: vi.fn(() => Promise.resolve(undefined)) },
-  getAbsoluteInstanceDataDir: () => "/tmp/yamaha-data",
-}));
+// The adapter base without js-controller is the fleet's fake adapter: objects, states, log and timers in memory.
+vi.mock("@iobroker/adapter-core", async () => {
+  const { FakeAdapter } = await import("../lib/adapter-fake.js");
+  return {
+    Adapter: class extends FakeAdapter {},
+    I18n: { init: vi.fn(() => Promise.resolve(undefined)) },
+    getAbsoluteInstanceDataDir: () => "/tmp/yamaha-data",
+  };
+});
 
 vi.mock("../lib/discovered-store", () => ({
   isExcluded: () => false,

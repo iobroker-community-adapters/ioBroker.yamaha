@@ -253,12 +253,12 @@ export function mergeDiscovered(
       (byName.identity === undefined || device.identity !== undefined);
     const ipOwner = [...byId.values()].find(record => record.ip === device.ip);
     const atOwnAddress = ipOwner && sitsAt(ipOwner, device, byName) ? ipOwner : undefined;
-    const nameTells = device.identity !== undefined || hasNameOfItsOwn(device);
+    const silent = [...byId.values()].filter(record => !settled.has(record) && couldBe(record, device));
+    // A serial no record carries names none of several silent ones either.
+    const nameTells = hasNameOfItsOwn(device) || (device.identity !== undefined && silent.length < 2);
     const named = nameMatches && nameTells && !settled.has(byName) ? byName : undefined;
-    const silent = device.identity
-      ? []
-      : [...byId.values()].filter(record => !settled.has(record) && couldBe(record, device));
-    const remembered = twin ?? atOwnAddress ?? named ?? (silent.length === 1 ? silent[0] : undefined);
+    const moved = device.identity === undefined && silent.length === 1 ? silent[0] : undefined;
+    const remembered = twin ?? atOwnAddress ?? named ?? moved;
     if (remembered) {
       settled.add(remembered);
       // Same device, possibly at a new address — carry the address over, keep the id.

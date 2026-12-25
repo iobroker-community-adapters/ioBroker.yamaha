@@ -7,143 +7,18 @@ import { describe, expect, test, vi } from "vitest";
 // existing list entry may change, and only on the lists of names the user gives in the receiver — inputs, scenes,
 // sound programs, zones (`liveLabels`). Keys, type and limits stay.
 
-/** The adapter base: in-memory object and state stores with js-controller's merge semantics. */
-vi.mock("@iobroker/adapter-core", () => {
-  const copy = <T>(value: T | undefined): T | null =>
-    value === undefined || value === null ? null : structuredClone(value);
-  class Adapter {
-    public log = { silly: vi.fn(), debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-    public namespace = "yamaha.0";
-    public version = "3.2.0";
-    public adapterDir = "/tmp/yamaha";
-    public config: Record<string, unknown> = {};
-    public objects = new Map<string, Record<string, unknown>>();
-    public states = new Map<string, { val: unknown; ack: boolean }>();
-    public foreignObjects = new Map<string, Record<string, unknown>>();
-    public deleted: string[] = [];
-    public on = vi.fn();
-    private key(id: string): string {
-      return id.replace(`${this.namespace}.`, "");
-    }
-    public setState = vi.fn((id: string, state: { val?: unknown; ack?: boolean }) => {
-      this.states.set(this.key(id), { val: state?.val, ack: state?.ack === true });
-      return Promise.resolve();
-    });
-    public setStateChangedAsync = vi.fn((id: string, state: { val?: unknown; ack?: boolean }) => {
-      this.states.set(this.key(id), { val: state?.val, ack: state?.ack === true });
-      return Promise.resolve({ id, notChanged: false });
-    });
-    public getStateAsync = vi.fn((id: string) => Promise.resolve(copy(this.states.get(this.key(id)))));
-    public extendObject = vi.fn((id: string, obj: Record<string, unknown>) => {
-      const k = this.key(id);
-      const prev = this.objects.get(k) ?? {};
-      const prevCommon = (prev.common ?? {}) as Record<string, unknown>;
-      const nextCommon = (obj.common ?? {}) as Record<string, unknown>;
-      const common: Record<string, unknown> = { ...prevCommon, ...nextCommon };
-      // js-controller merges a states map key by key; `null` empties it.
-      if ("states" in nextCommon) {
-        const before = prevCommon.states;
-        const after = nextCommon.states;
-        common.states =
-          after !== null && typeof after === "object" && before !== null && typeof before === "object"
-            ? { ...before, ...after }
-            : after;
-      }
-      this.objects.set(k, { ...prev, ...obj, common, native: { ...(prev.native ?? {}), ...(obj.native ?? {}) } });
-      return Promise.resolve();
-    });
-    public setObjectNotExistsAsync = vi.fn((id: string, obj: Record<string, unknown>) => {
-      if (!this.objects.has(this.key(id))) {
-        this.objects.set(this.key(id), obj);
-      }
-      return Promise.resolve();
-    });
-    public getObjectAsync = vi.fn((id: string) => Promise.resolve(copy(this.objects.get(this.key(id)))));
-    public getAdapterObjectsAsync = vi.fn(() => {
-      const out: Record<string, unknown> = {};
-      for (const [k, v] of this.objects) {
-        out[`${this.namespace}.${k}`] = copy(v);
-      }
-      return Promise.resolve(out);
-    });
-    // The device list lives in the device objects: js-controller's view over the namespace's devices.
-    public getDevicesAsync = vi.fn(() =>
-      Promise.resolve(
-        [...this.objects]
-          .filter(([, v]) => v.type === "device")
-          .map(([k, v]) => ({ ...copy(v), _id: `${this.namespace}.${k}` })),
-      ),
-    );
-    // What the fleet's removal reads before it deletes — without it every delete fails and the tests below prove nothing.
-    public getObjectListAsync = vi.fn((params: { startkey: string; endkey: string }) =>
-      Promise.resolve({
-        rows: [...this.objects]
-          .map(([k, v]) => ({ id: `${this.namespace}.${k}`, value: copy(v) }))
-          .filter(({ id }) => id >= params.startkey && id <= params.endkey),
-      }),
-    );
-    public delObjectAsync = vi.fn((id: string, options?: { recursive?: boolean }) => {
-      const key = this.key(id);
-      this.deleted.push(key);
-      this.objects.delete(key);
-      if (options?.recursive) {
-        for (const existing of [...this.objects.keys()]) {
-          if (existing.startsWith(`${key}.`)) {
-            this.deleted.push(existing);
-            this.objects.delete(existing);
-          }
-        }
-      }
-      return Promise.resolve();
-    });
-    public delForeignObjectAsync = vi.fn((id: string) => {
-      const key = this.key(id);
-      this.deleted.push(key);
-      this.objects.delete(key);
-      return Promise.resolve();
-    });
-    public getStatesAsync = vi.fn(() => {
-      const out: Record<string, { val: unknown; ack: boolean }> = {};
-      for (const [k, v] of this.states) {
-        out[`${this.namespace}.${k}`] = v;
-      }
-      return Promise.resolve(out);
-    });
-    public getForeignObjectAsync = vi.fn((id: string) => Promise.resolve(copy(this.foreignObjects.get(id))));
-    public setForeignObjectAsync = vi.fn((id: string, obj: Record<string, unknown>) => {
-      this.foreignObjects.set(id, obj);
-      return Promise.resolve();
-    });
-    // Replaces, it does not merge — the way the adapter drops a key from one of its own objects.
-    public setForeignObject = vi.fn((id: string, obj: Record<string, unknown>) => {
-      if (id.startsWith(`${this.namespace}.`)) {
-        this.objects.set(this.key(id), obj);
-      } else {
-        this.foreignObjects.set(id, obj);
-      }
-      return Promise.resolve();
-    });
-    public extendForeignObjectAsync = vi.fn((id: string, patch: Record<string, unknown>) => {
-      if (id.startsWith(`${this.namespace}.`)) {
-        return this.extendObject(id, patch);
-      }
-      const prev = this.foreignObjects.get(id) ?? {};
-      this.foreignObjects.set(id, { ...prev, native: { ...(prev.native ?? {}), ...(patch.native ?? {}) } });
-      return Promise.resolve();
-    });
-    public getForeignStatesAsync = vi.fn(() => Promise.resolve({}));
-    public setForeignStateAsync = vi.fn(() => Promise.resolve());
-    public getForeignObjectsAsync = vi.fn(() => Promise.resolve({}));
-    public restart = vi.fn();
-    public subscribeStatesAsync = vi.fn(() => Promise.resolve());
-    public setTimeout = vi.fn((_cb: () => void, _ms: number) => ({ kind: "timeout" }));
-    public clearTimeout = vi.fn();
-    public setInterval = vi.fn(() => ({ kind: "interval" }));
-    public clearInterval = vi.fn();
-    constructor(_opts: unknown) {}
-  }
+// The adapter base without js-controller is the fleet's fake adapter; the subclass only notes which ids were deleted.
+vi.mock("@iobroker/adapter-core", async () => {
+  const { FakeAdapter } = await import("../lib/adapter-fake.js");
   return {
-    Adapter,
+    Adapter: class extends FakeAdapter {
+      public readonly deleted: string[] = [];
+      public override async delForeignObjectAsync(id: string, options?: { recursive?: boolean }): Promise<void> {
+        const before = [...this.objects.keys()];
+        await super.delForeignObjectAsync(id, options);
+        this.deleted.push(...before.filter(known => !this.objects.has(known)));
+      }
+    },
     I18n: { init: vi.fn(() => Promise.resolve(undefined)) },
     getAbsoluteInstanceDataDir: () => "/tmp/yamaha-data",
   };
@@ -229,9 +104,8 @@ interface Internals {
   onReady(): Promise<void>;
   config: Record<string, unknown>;
   objects: Map<string, Record<string, unknown>>;
-  states: Map<string, { val: unknown; ack: boolean }>;
   deleted: string[];
-  setTimeout: ReturnType<typeof vi.fn>;
+  runTimers(): number;
 }
 
 type Upsert = (id: string, def: unknown, settle?: boolean) => Promise<void>;
@@ -250,13 +124,14 @@ async function started(tree: Record<string, Record<string, unknown>>): Promise<{
   fakes.connected.length = 0;
   const i = new Yamaha() as unknown as Internals;
   i.config = { discovery: "never" };
-  i.objects.set("living", {
+  i.objects.set("yamaha.0.living", {
+    _id: "yamaha.0.living",
     type: "device",
     common: { name: "living" },
     native: { entered: { name: "living", ip: "192.168.1.10" } },
   });
   for (const [id, object] of Object.entries(tree)) {
-    i.objects.set(`living.${id}`, { ...object, native: {} });
+    i.objects.set(`yamaha.0.living.${id}`, { _id: `yamaha.0.living.${id}`, ...object, native: {} });
   }
   await i.onReady();
   await flush();
@@ -291,7 +166,7 @@ const BASS = {
 };
 
 function commonOf(i: Internals, id: string): Record<string, unknown> {
-  return (i.objects.get(id)?.common ?? {}) as Record<string, unknown>;
+  return (i.objects.get(`yamaha.0.${id}`)?.common ?? {}) as Record<string, unknown>;
 }
 
 describe("Y-01 a receiver that has been read in keeps its tree", () => {
@@ -336,18 +211,14 @@ describe("Y-01 a receiver that has been read in keeps its tree", () => {
     // Power cut, then the supervisor's reconnect; then every pending timer (balance, patches) fires.
     fakes.connected[0].drop();
     await flush();
-    for (const call of [...i.setTimeout.mock.calls]) {
-      (call[0] as () => void)();
-    }
+    expect(i.runTimers()).toBeGreaterThan(0);
     await flush();
-    for (const call of [...i.setTimeout.mock.calls]) {
-      (call[0] as () => void)();
-    }
+    i.runTimers(); // whatever the first round set
     await flush();
     expect(fakes.attempts.length).toBeGreaterThan(1);
-    expect(i.deleted.filter(id => id.startsWith("living."))).toEqual([]);
-    expect(i.objects.has("living.multiroom.zone2.sleep")).toBe(true);
-    expect(i.objects.has("living.multiroom.zone4")).toBe(true);
+    expect(i.deleted.filter(id => id.startsWith("yamaha.0.living"))).toEqual([]);
+    expect(i.objects.has("yamaha.0.living.multiroom.zone2.sleep")).toBe(true);
+    expect(i.objects.has("yamaha.0.living.multiroom.zone4")).toBe(true);
   });
 
   test("running, a renamed entry relabels a list of the user's names; no key goes, nothing else changes", async () => {

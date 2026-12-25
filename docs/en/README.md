@@ -62,9 +62,10 @@ adapter is not running is only found again by the next network search.
   state. Those models cannot report changes by themselves. 60 seconds is a sensible default;
   a shorter interval means more network traffic for little gain.
 - **Data points** — see below.
-- **Delete datapoints with recording** — a datapoint the adapter no longer provides is deleted, a
-  recorded one too. Switched off, a recorded one stays and is counted in the log. **Delete the
-  recorded data too** additionally removes what was recorded; it is off by default.
+- **Delete datapoints** — a datapoint the adapter no longer needs is deleted, also one you record or
+  another adapter uses. Switched off, such a datapoint stays and the log names it. **Delete the
+  history data too** additionally removes the values stored in history, sql or influxdb; it is off by
+  default.
 
 ### On each device card
 

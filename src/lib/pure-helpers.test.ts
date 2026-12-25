@@ -559,7 +559,21 @@ describe("mergeDiscovered: receivers of one model without an identity", () => {
     const added = [...places(known), ["rx-v473-7553", "192.168.1.70"]];
     expect(merge([serial], ["rx-v473"])).toEqual(added);
     expect(merge([at("192.168.1.51"), serial], [])).toEqual(added);
-    expect(merge([serial], [])[0]).toEqual(["rx-v473", "192.168.1.70"]);
+  });
+
+  test("one that tells a serial is the only silent one, and a new device when two are silent", () => {
+    const serial = { ...at("192.168.1.70"), identity: { serial: "0E897553" } };
+    expect(merge([serial], ["rx-v473-2"])).toEqual([
+      ["rx-v473", "192.168.1.70"],
+      ["rx-v473-2", "192.168.1.60"],
+    ]);
+    expect(merge([serial], [])).toEqual([...places(known), ["rx-v473-7553", "192.168.1.70"]]);
+  });
+
+  test("a name of its own takes a serial's find to its record, however many are silent", () => {
+    const named = [{ id: "Bad", ip: "192.168.1.51", model }, ...known.slice(1)];
+    const serial = { ...at("192.168.1.70", "Bad"), identity: { serial: "0E897553" } };
+    expect(merge([serial], [], named)[0]).toEqual(["Bad", "192.168.1.70"]);
   });
 
   test("two new ones in one search are two devices", () => {

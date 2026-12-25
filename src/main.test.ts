@@ -202,13 +202,14 @@ vi.mock("@iobroker/adapter-core", () => {
       });
       return Promise.resolve();
     });
-    /** Every state under a `<prefix>.*` pattern, keyed by full id — the tree a device move reads. */
-    public getForeignStatesAsync = vi.fn((pattern: string) => {
-      const prefix = pattern.replace(/\*$/, "");
+    /** The states of a list of full ids, or under a `<prefix>.*` pattern, keyed by full id. */
+    public getForeignStatesAsync = vi.fn((wanted: string | string[]) => {
+      const fits = (id: string): boolean =>
+        Array.isArray(wanted) ? wanted.includes(id) : id.startsWith(wanted.replace(/\*$/, ""));
       const out: Record<string, { val: unknown; ack: boolean }> = {};
       for (const [k, v] of this.states) {
         const full = `${this.namespace}.${k}`;
-        if (full.startsWith(prefix)) {
+        if (fits(full)) {
           out[full] = { ...v };
         }
       }
@@ -228,7 +229,7 @@ vi.mock("@iobroker/adapter-core", () => {
       ];
       for (const [k, v] of all) {
         if (k.startsWith(prefix) && (type === undefined || v.type === type)) {
-          out[k] = copyOf(v);
+          out[k] = copyOf({ ...v, _id: k });
         }
       }
       return Promise.resolve(out);
@@ -5976,9 +5977,7 @@ describe("device ids since 3.0.0 — the one-time move", () => {
     // The typed device's entry carries the new id as its name.
     expect(listsOf(ctx.i).entered).toEqual([{ id: office, name: office, ip: "192.168.1.30" }]);
     expect((ctx.i.foreignObjects.get("system.adapter.yamaha.0")?.native as { devices: unknown }).devices).toBeNull();
-    expect(ctx.i.log.info).toHaveBeenCalledWith(
-      `B_ro: device id is now ${office} — moved 2 object(s) with 1 room/function entry; 1 recording(s) keep their history`,
-    );
+    expect(ctx.i.log.info).toHaveBeenCalledWith(`Moved yamaha.0.B_ro → yamaha.0.${office}`);
     expect(ctx.i.restart).not.toHaveBeenCalled();
 
     // The restart: the journal finds the copy whole, the old device object goes, the device runs.
@@ -5987,7 +5986,7 @@ describe("device ids since 3.0.0 — the one-time move", () => {
     await flush();
     expect(next.calls.map(call => call.device.id)).toEqual([office]);
     expect(next.i.objects.has("B_ro")).toBe(false);
-    expect(next.i.log.info).not.toHaveBeenCalledWith(expect.stringContaining("device id is now"));
+    expect(next.i.log.info).not.toHaveBeenCalledWith(expect.stringContaining("Moved "));
     expect(
       [...((next.i.foreignObjects.get("enum.rooms.office")?.common as { members: string[] }).members ?? [])].sort(),
     ).toEqual(["hm-rpc.0.X.STATE", `yamaha.0.${office}`]);
@@ -6091,7 +6090,7 @@ describe("device ids since 3.0.0 — the one-time move", () => {
     await flush();
     expect(ctx.i.objects.get(office)?.native).toMatchObject({ idScheme: 3 });
     expect(ctx.calls.map(call => call.device.id)).toEqual([office]);
-    expect(ctx.i.log.info).not.toHaveBeenCalledWith(expect.stringContaining("device id is now"));
+    expect(ctx.i.log.info).not.toHaveBeenCalledWith(expect.stringContaining("Moved "));
     expect(ctx.i.log.warn).not.toHaveBeenCalled();
   });
 
@@ -6128,10 +6127,9 @@ describe("device ids since 3.0.0 — the one-time move", () => {
     expect(next.i.objects.get(office)?.native).not.toHaveProperty("nextId");
   });
 
-  it("two journals of an earlier version naming one target: nobody leaves the instance, each id is decided afresh", async () => {
+  it("two journals of an earlier version naming one target: the first takes it, the second decides afresh", async () => {
     // Before 3.5.0 a journal carried no namespace; before 3.1.0 two devices of one model without a serial, decided in
-    // the same run, could name one target (A24). Followed as they stand, both would be written over each other outside
-    // this instance and deleted here.
+    // the same run, could name one target (A24).
     mocks.found = [
       { id: "K_che", ip: "192.168.1.50" },
       { id: "Bad", ip: "192.168.1.51" },
@@ -6148,10 +6146,11 @@ describe("device ids since 3.0.0 — the one-time move", () => {
     await ctx.i.onReady();
     await flush();
     expect([...ctx.i.foreignObjects.keys()].filter(id => id.startsWith("rx-v473"))).toEqual([]);
-    expect(ctx.calls.map(call => call.device.id).sort()).toEqual(["Bad", "K_che"]);
+    expect(ctx.calls.map(call => call.device.id).sort()).toEqual(["Bad", "rx-v473"]);
     expect(ctx.i.log.warn).toHaveBeenCalledWith(
-      "The move of yamaha.0.Bad to rx-v473 could not be completed: rx-v473 is no id of this instance",
+      "yamaha.0.Bad is not moved to yamaha.0.rx-v473, yamaha.0.K_che already moves there — yamaha.0.Bad stays as it is",
     );
+    expect(ctx.i.objects.get("Bad")?.native).toMatchObject({ nextId: "rx-v473-2" });
 
     const next = nextStart(ctx);
     await next.i.onReady();
@@ -6185,7 +6184,7 @@ describe("device ids since 3.0.0 — the one-time move", () => {
     expect(ctx.i.objects.get("rx-v473")).toMatchObject({ common: { name: "rx-v473" }, native: { idScheme: 3 } });
   });
 
-  it("a move whose delete fails runs the device under its new id, once", async () => {
+  it("a move whose delete fails runs the device under its old id, once, and the next start completes it", async () => {
     const ctx = upgradedOffice();
     const del = (ctx.i as unknown as { delObjectAsync: ReturnType<typeof vi.fn> }).delObjectAsync;
     del.mockImplementation((id: string) =>
@@ -6194,7 +6193,14 @@ describe("device ids since 3.0.0 — the one-time move", () => {
     await ctx.i.onReady();
     await flush();
     expect(ctx.i.log.warn).toHaveBeenCalledWith(expect.stringContaining(`B_ro: could not move to ${office}`));
-    expect(listsOf(ctx.i).entered.map(device => device.id)).toEqual([office]);
+    expect(listsOf(ctx.i).entered.map(device => device.id)).toEqual(["B_ro"]);
+    const next = nextStart(ctx);
+    await next.i.onReady();
+    await flush();
+    expect(next.calls.map(call => call.device.id)).toEqual([office]);
+    expect(next.i.objects.has("B_ro")).toBe(false);
+    expect(next.i.objects.get(office)?.native).toMatchObject({ idScheme: 3 });
+    expect(next.i.objects.get(office)?.native).not.toHaveProperty("nextId");
   });
 
   it("a device that told its model only now: journal at its first contact, moved at the next start", async () => {
@@ -6599,6 +6605,218 @@ describe("two receivers of one model without a serial never become one", () => {
     for (const id of ["rx-v473", "rx-v473-2"]) {
       expect(next.i.objects.get(`${id}.volume`)?.common).toMatchObject({ custom: { "history.0": { enabled: true } } });
     }
+  });
+
+  it("a journal of an earlier version whose target is the same receiver completes the move", async () => {
+    mocks.found = [
+      { id: "Bad", ip: bad.ip },
+      { id: "rx-v473", ip: bad.ip },
+    ];
+    const ctx = setup({ entered: [] });
+    ctx.i.objects.set("Bad", { type: "device", common: { name: "Bad" }, native: { movingTo: "rx-v473" } });
+    withValue(ctx, "Bad", 11);
+    await ctx.i.onReady();
+    await flush();
+    expect(standing(ctx)).toEqual([["rx-v473", bad.ip, 11]]);
+    expect(ctx.i.objects.has("Bad")).toBe(false);
+  });
+
+  it.each([
+    ["other serials are two devices, in the list or not", "0E1A2B3C", "0F002B3C", undefined, true],
+    ["one serial is one device, whatever the addresses", "0E1A2B3C", "0E1A2B3C", twin.ip, false],
+  ])("a journal of an earlier version: %s", async (_case, mine, theirs, address, apart) => {
+    mocks.found = [
+      { id: "Bad", ip: bad.ip, identity: { serial: mine } },
+      ...(address === undefined ? [] : [{ id: "rx-v473", ip: address }]),
+    ];
+    const ctx = setup({ entered: [] });
+    ctx.i.objects.set("Bad", { type: "device", common: { name: "Bad" }, native: { movingTo: "rx-v473" } });
+    ctx.i.objects.set("rx-v473", { type: "device", common: { name: "x" }, native: { identity: { serial: theirs } } });
+    await ctx.i.onReady();
+    await flush();
+    expect(ctx.i.objects.has("Bad")).toBe(apart);
+  });
+
+  describe("a move that cannot be completed in this start", () => {
+    const delOf = (ctx: Ctx): ReturnType<typeof vi.fn> =>
+      (ctx.i as unknown as { delObjectAsync: ReturnType<typeof vi.fn> }).delObjectAsync;
+
+    // "Bad" on its way to rx-v473: everything copied, the delete of the old ids fails — for good. `decided`: whether this
+    // version decided the move; `announced`: whether an earlier start began it.
+    function stuck(decided = true, announced = true): Ctx {
+      mocks.found = [{ id: "Bad", ip: bad.ip }];
+      const ctx = setup({ entered: [], discovery: "always" });
+      ctx.i.objects.set("Bad", {
+        type: "device",
+        common: { name: "Bad" },
+        native: {
+          ...(announced ? { movingTo: "yamaha.0.rx-v473" } : {}),
+          ...(decided ? { nextId: "rx-v473" } : {}),
+        },
+      });
+      withValue(ctx, "Bad", 11);
+      const del = delOf(ctx);
+      const works = del.getMockImplementation() as (id: string, options?: unknown) => Promise<void>;
+      del.mockImplementation((id: string, options?: unknown) =>
+        id.includes("Bad") ? Promise.reject(new Error("objects db down")) : works(id, options),
+      );
+      ctx.i.rememberedModelOf = () => model;
+      return ctx;
+    }
+
+    it.each([
+      ["decided by this version", true, true],
+      ["decided, first tried in this start", true, false],
+      ["begun by an earlier version", false, true],
+    ])(
+      "%s: the device goes on under its old id, and what stands at the new one is no leftover",
+      async (_way, own, announced) => {
+        const ctx = stuck(own, announced);
+        await ctx.i.onReady();
+        await flush();
+        expect(ctx.calls.map(({ device }) => device.id)).toEqual(["Bad"]);
+        expect(ctx.i.objects.has("Bad.volume")).toBe(true);
+        expect(ctx.i.objects.has("rx-v473.volume")).toBe(true);
+        // Tried once in a start, and nothing is decided anew while it is under way.
+        const tried = vi.mocked(ctx.i.log.warn).mock.calls.filter(([line]) => String(line).includes("could not"));
+        expect(tried).toHaveLength(1);
+        expect((ctx.i.objects.get("Bad")?.native as { nextId?: string }).nextId).toBe(own ? "rx-v473" : undefined);
+        expect(ctx.i.objects.get("Bad")?.native).not.toHaveProperty("idScheme");
+      },
+    );
+
+    it("a new receiver of the model gets another id", async () => {
+      const ctx = stuck(false);
+      await ctx.i.onReady();
+      await flush();
+      mocks.discoverYamaha.mockResolvedValue([twin]);
+      await ctx.i.discoverAdditionalDevices(ctx.i.pushReceiver);
+      await flush();
+      expect(foundOf(ctx.i).find(({ ip }) => ip === twin.ip)?.id).toBe("rx-v473-2");
+    });
+
+    it("a known receiver of the model decides for another id", async () => {
+      const ctx = stuck();
+      seedFound(ctx.i, [{ id: "Flur", ip: twin.ip }]);
+      ctx.i.objects.set("Flur", { ...ctx.i.objects.get("Flur"), type: "device", common: { name: "Flur" } });
+      await ctx.i.onReady();
+      await flush();
+      expect(ctx.i.objects.get("Flur")?.native).toMatchObject({ nextId: "rx-v473-2" });
+    });
+
+    it("a known receiver leaves the target alone before anything stands there", async () => {
+      const ctx = stuck(false);
+      seedFound(ctx.i, [{ id: "Flur", ip: twin.ip }]);
+      const set = (ctx.i as unknown as { setForeignObject: ReturnType<typeof vi.fn> }).setForeignObject;
+      const works = set.getMockImplementation() as (id: string, obj: unknown) => Promise<void>;
+      set.mockImplementation((id: string, obj: unknown) =>
+        id.startsWith("yamaha.0.rx-v473") ? Promise.reject(new Error("objects db down")) : works(id, obj),
+      );
+      await ctx.i.onReady();
+      await flush();
+      expect(ctx.i.objects.has("rx-v473")).toBe(false);
+      expect(ctx.i.objects.get("Flur")?.native).toMatchObject({ nextId: "rx-v473-2" });
+    });
+
+    it("the copy it began is no other device, though the receiver changed its address since", async () => {
+      const ctx = stuck(false);
+      await ctx.i.onReady();
+      await flush();
+      const next = restarted(ctx);
+      seedFound(next.i, [{ id: "Bad", ip: "192.168.1.77" }]);
+      await next.i.onReady();
+      await flush();
+      expect(next.i.objects.has("Bad")).toBe(false);
+      expect(next.calls.map(({ device }) => device.id)).toEqual(["rx-v473"]);
+    });
+
+    it("a delete is refused, and the device runs on", async () => {
+      const ctx = stuck();
+      await ctx.i.onReady();
+      await flush();
+      expect(await ctx.i.removeDevice("Bad")).toBe(false);
+      expect(ctx.i.deviceRecords.has("Bad")).toBe(true);
+      expect(ctx.i.log.warn).toHaveBeenCalledWith(
+        "Bad: its move to a new id is not complete — restart the instance, then delete it",
+      );
+    });
+
+    it("a device that stands at a place in between does not run", async () => {
+      mocks.found = ["Bad_moving", "Bad"].map(id => ({ id, ip: bad.ip }));
+      const ctx = setup({ entered: [] });
+      ctx.i.objects.set("Bad_moving", {
+        type: "device",
+        common: { name: "Bad" },
+        native: { movingTo: "yamaha.0.rx-v473", movingFill: false, movingFrom: "yamaha.0.Bad" },
+      });
+      delOf(ctx).mockImplementation(() => Promise.reject(new Error("objects db down")));
+      await ctx.i.onReady();
+      await flush();
+      expect(ctx.calls).toEqual([]);
+      expect(ctx.i.objects.has("Bad_moving")).toBe(true);
+      expect(ctx.i.objects.has("rx-v473")).toBe(true);
+    });
+
+    it("open moves that cannot be read end the start before a device runs", async () => {
+      const ctx = stuck();
+      (ctx.i as unknown as { getObjectListAsync: ReturnType<typeof vi.fn> }).getObjectListAsync.mockRejectedValue(
+        new Error("objects db down"),
+      );
+      await ctx.i.onReady();
+      await flush();
+      expect(ctx.calls).toEqual([]);
+      expect(ctx.i.log.error).toHaveBeenCalledWith(expect.stringContaining("objects db down"));
+    });
+  });
+
+  it("a move whose target another device holds: the device stays, and decides anew at its contact", async () => {
+    mocks.found = [
+      { id: "Bad", ip: bad.ip },
+      { id: "rx-v473", ip: twin.ip },
+    ];
+    const ctx = setup({ entered: [] });
+    ctx.i.objects.set("Bad", { type: "device", common: { name: "Bad" }, native: { nextId: "rx-v473" } });
+    ctx.i.objects.set("rx-v473", { type: "device", common: { name: "Flur" }, native: { idScheme: 3 } });
+    withValue(ctx, "Bad", 11);
+    withValue(ctx, "rx-v473", 22);
+    ctx.i.rememberedModelOf = () => model;
+    await ctx.i.onReady();
+    await flush();
+    expect(ctx.calls.map(({ device }) => device.id).sort()).toEqual(["Bad", "rx-v473"]);
+    expect(ctx.i.objects.get("Bad")?.native).toMatchObject({ nextId: "rx-v473-2" });
+    expect(ctx.i.objects.get("rx-v473")?.native).toMatchObject({ idScheme: 3 });
+    expect(ctx.i.states.get("rx-v473.volume")?.val).toBe(22);
+  });
+
+  it("a device that tells nothing does not try the same held target at every start", async () => {
+    mocks.found = [
+      { id: "Bad", ip: bad.ip },
+      { id: "rx-v473", ip: twin.ip },
+    ];
+    const ctx = setup({ entered: [] });
+    ctx.i.objects.set("Bad", { type: "device", common: { name: "Bad" }, native: { nextId: "rx-v473" } });
+    ctx.i.objects.set("rx-v473", { type: "device", common: { name: "Flur" }, native: { idScheme: 3 } });
+    await ctx.i.onReady();
+    await flush();
+    expect((ctx.i.objects.get("Bad")?.native as { nextId?: unknown }).nextId).toBeNull();
+  });
+
+  it("a start cut off between the delete and the settling settles the device at the next one", async () => {
+    mocks.found = [{ id: "rx-v473", ip: bad.ip }];
+    const ctx = setup({ entered: [] });
+    ctx.i.objects.set("rx-v473", {
+      type: "device",
+      common: { name: "K_che" },
+      native: { nextId: "rx-v473", movedCarry: { from: "yamaha.0.K_che", copied: true, enums: {}, aliases: {} } },
+    });
+    const profile = { schema: DISCOVERY_SCHEMA, memory: { xmlModel: model } };
+    writeFileSync(join(dataDirs.dir, "profiles.json"), JSON.stringify({ K_che: profile }));
+    await ctx.i.onReady();
+    await flush();
+    expect(ctx.i.objects.get("rx-v473")).toMatchObject({ common: { name: "rx-v473" }, native: { idScheme: 3 } });
+    expect(ctx.i.objects.get("rx-v473")?.native).not.toHaveProperty("nextId");
+    expect(profileFileOf()).toHaveProperty("rx-v473");
+    expect(profileFileOf()).not.toHaveProperty("K_che");
   });
 
   // 2026-12-25: a receiver without a serial that shows up ALONE — by its announcement or as a search's only answer — was

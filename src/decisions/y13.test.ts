@@ -3,58 +3,15 @@ import { describe, expect, test, vi } from "vitest";
 // Y-13: before a device is deleted the admin asks, and says that its datapoints go with it. Then it is gone for good —
 // excluded from every later search — and one log line names the device and the number of datapoints deleted.
 
-vi.mock("@iobroker/adapter-core", () => ({
-  Adapter: class {
-    public log = { silly: vi.fn(), debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-    public namespace = "yamaha.0";
-    public config: Record<string, unknown> = {};
-    public objects = new Map<string, Record<string, unknown>>();
-    public on = vi.fn();
-    public getAdapterObjectsAsync = vi.fn(() => {
-      const out: Record<string, unknown> = {};
-      for (const [id, object] of this.objects) {
-        out[`yamaha.0.${id}`] = structuredClone(object);
-      }
-      return Promise.resolve(out);
-    });
-    // The device list lives in the device objects: js-controller's view over the namespace's devices.
-    public getDevicesAsync = vi.fn(() =>
-      Promise.resolve(
-        [...this.objects]
-          .filter(([, object]) => object.type === "device")
-          .map(([id, object]) => ({ ...structuredClone(object), _id: `yamaha.0.${id}` })),
-      ),
-    );
-    public getForeignObjectAsync = vi.fn((id: string) => {
-      const object = this.objects.get(id.replace("yamaha.0.", ""));
-      return Promise.resolve(object ? structuredClone(object) : null);
-    });
-    public getForeignStateAsync = vi.fn(() => Promise.resolve(null));
-    public getObjectListAsync = vi.fn((params: { startkey: string; endkey: string }) =>
-      Promise.resolve({
-        rows: [...this.objects]
-          .map(([id, object]) => ({ id: `yamaha.0.${id}`, value: structuredClone(object) }))
-          .filter(({ id }) => id >= params.startkey && id <= params.endkey),
-      }),
-    );
-    public delObjectAsync = vi.fn((id: string, options?: { recursive?: boolean }) => {
-      const key = id.replace("yamaha.0.", "");
-      for (const existing of [...this.objects.keys()]) {
-        if (existing === key || (options?.recursive && existing.startsWith(`${key}.`))) {
-          this.objects.delete(existing);
-        }
-      }
-      return Promise.resolve();
-    });
-    public setState = vi.fn(() => Promise.resolve());
-    public setStateChangedAsync = vi.fn(() => Promise.resolve({ notChanged: false }));
-    public setTimeout = vi.fn(() => ({ kind: "timeout" }));
-    public clearTimeout = vi.fn();
-    constructor(_opts: unknown) {}
-  },
-  I18n: { init: vi.fn(() => Promise.resolve(undefined)) },
-  getAbsoluteInstanceDataDir: () => "/tmp/yamaha-data",
-}));
+// The adapter base without js-controller is the fleet's fake adapter: objects, states, log and timers in memory.
+vi.mock("@iobroker/adapter-core", async () => {
+  const { FakeAdapter } = await import("../lib/adapter-fake.js");
+  return {
+    Adapter: class extends FakeAdapter {},
+    I18n: { init: vi.fn(() => Promise.resolve(undefined)) },
+    getAbsoluteInstanceDataDir: () => "/tmp/yamaha-data",
+  };
+});
 
 const files = vi.hoisted(() => ({
   excluded: [] as Array<{ id: string; ip?: string; identity?: { serial?: string } }>,
@@ -92,7 +49,7 @@ interface Action {
 interface Owner {
   objects: Map<string, Record<string, unknown>>;
   removeDevice(id: string): Promise<unknown>;
-  log: { info: ReturnType<typeof vi.fn> };
+  lines: Array<{ level: string; message: string }>;
 }
 
 /**
@@ -102,7 +59,8 @@ interface Owner {
  */
 function foundDevice(): { adapter: Owner; dm: YamahaDeviceManagement } {
   const adapter = new Yamaha() as unknown as Owner;
-  adapter.objects.set("wx-030-2b3c", {
+  adapter.objects.set("yamaha.0.wx-030-2b3c", {
+    _id: "yamaha.0.wx-030-2b3c",
     type: "device",
     common: { name: "Kitchen" },
     native: {
@@ -110,7 +68,7 @@ function foundDevice(): { adapter: Owner; dm: YamahaDeviceManagement } {
       found: { ip: "10.0.0.5", identity: { serial: "0B11AA2B3C", mac: null } },
     },
   });
-  adapter.objects.set("wx-030-2b3c.power", { type: "state", common: {} });
+  adapter.objects.set("yamaha.0.wx-030-2b3c.power", { type: "state", common: {} });
   return { adapter, dm: new YamahaDeviceManagement(adapter as never) };
 }
 
@@ -156,17 +114,17 @@ describe("Y-13 delete asks first, then the device is gone for good, with one log
 
   test("one log line names the device and the number of datapoints deleted", async () => {
     const adapter = new Yamaha() as unknown as Owner;
-    adapter.objects.set("kitchen", { type: "device", common: {} });
-    adapter.objects.set("kitchen.info", { type: "channel", common: {} });
-    adapter.objects.set("kitchen.info.connection", { type: "state", common: {} });
-    adapter.objects.set("kitchen.power", { type: "state", common: {} });
-    adapter.objects.set("kitchen.volume", { type: "state", common: {} });
-    adapter.objects.set("living.power", { type: "state", common: {} });
+    adapter.objects.set("yamaha.0.kitchen", { type: "device", common: {} });
+    adapter.objects.set("yamaha.0.kitchen.info", { type: "channel", common: {} });
+    adapter.objects.set("yamaha.0.kitchen.info.connection", { type: "state", common: {} });
+    adapter.objects.set("yamaha.0.kitchen.power", { type: "state", common: {} });
+    adapter.objects.set("yamaha.0.kitchen.volume", { type: "state", common: {} });
+    adapter.objects.set("yamaha.0.living.power", { type: "state", common: {} });
     await adapter.removeDevice("kitchen");
-    const lines = adapter.log.info.mock.calls.map(call => String(call[0]));
+    const lines = adapter.lines.filter(line => line.level === "info").map(line => line.message);
     expect(lines.filter(line => line.includes("kitchen"))).toEqual([
       "kitchen: device deleted — removed 3 datapoint(s)",
     ]);
-    expect([...adapter.objects.keys()]).toEqual(["living.power"]);
+    expect([...adapter.objects.keys()]).toEqual(["yamaha.0.living.power"]);
   });
 });

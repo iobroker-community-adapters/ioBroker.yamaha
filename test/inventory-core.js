@@ -40,7 +40,15 @@ const { waitWindow } = require("./fleet-suites.js");
 const { workWaitOf } = require("./fleet-suites.js");
 // Round 165: the run's records through the master's one reader (readCalls) — D06 per suite sees which suite reads an
 // earlier one's
-const { recordLines } = require("./fleet-suites.js");
+const { jsonLines, recordLines } = require("./fleet-suites.js");
+const {
+  endedItsRun,
+  loudly,
+  otherSettingsObjects,
+  reachedNoCounterpart,
+  settingsWays,
+  wayWords,
+} = require("./fleet-suites.js");
 
 const ADAPTER_DIR = path.join(__dirname, "..");
 const ADAPTER = require(path.join(ADAPTER_DIR, "io-package.json")).common.name;
@@ -55,6 +63,8 @@ const INVENTORY = path.join(__dirname, "objects.inventory.json");
 // committed (.gitignore) — timestamps and counters would make a golden file drift on every run.
 const STATES_INVENTORY = path.join(__dirname, "states.inventory.json");
 const OBJECTS_SECOND_LANGUAGE = path.join(__dirname, "objects.inventory.de.json");
+// R204-27: the objects only another value of the settings creates (settingsWays) — G8 judges them with the inventory
+const OBJECTS_OTHER_SETTINGS = path.join(__dirname, "objects.inventory.ways.json");
 const FIRST_LANGUAGE = "en";
 const SECOND_LANGUAGE = "de";
 const VOLATILE = ["ts", "from", "user", "acl"];
@@ -97,7 +107,8 @@ const READ_ONLY = new Set();
  * limit suites, and in the press installations of test/fleet-suites.js) marks such an installation: `<time>.counted` next
  * to its `<time>.install`.
  *
- * @param {...string} hooks the fleet hooks of this start (none, or NETWORK_HOOK)
+ * @param {...string} hooks the fleet hooks of this start (none, or NETWORK_HOOK — left out where test/network-hook.js is
+ * missing: an adapter without a counterpart carries none, R204-70)
  */
 // Round 123: true while a suite runs whose installation the limit tests judge (`a restart right after the start`,
 // `one counterpart hangs`, `one counterpart hangs mid-run` — countThisInstallation, their after() ends it; round 171: the
@@ -107,7 +118,12 @@ function adapterEnv(...hooks) {
   // round 123: a judged installation runs at the adapter's own pace (no PACING_HOOKS) and tells the fixture hooks so
   // (INVENTORY_COUNTED: a fixture hook may serve a smaller account there); every other suite keeps both
   return {
-    NODE_OPTIONS: [RESOURCE_PROBE, ...FIXTURE_HOOKS, ...(counting ? [] : PACING_HOOKS), ...hooks]
+    NODE_OPTIONS: [
+      RESOURCE_PROBE,
+      ...FIXTURE_HOOKS,
+      ...(counting ? [] : PACING_HOOKS),
+      ...hooks.filter(file => file !== NETWORK_HOOK || fs.existsSync(file)),
+    ]
       .map(file => `--require ${file}`)
       .join(" "),
     RESOURCE_PROBE_DIR: RESOURCE_DIR,
@@ -141,6 +157,10 @@ const HANG_DEADLINE_MS = 120000;
 // Round 107 (W100-5): how long the adapter talks to its counterparts undisturbed before one of them begins to hang — long
 // enough for its own rhythm to show (a cadence seen only in the start burst is no rhythm).
 const HANG_WARMUP_MS = 90000;
+// Round 204 (R204-35, govee's CI run 50969093408: due 1 ms before a wait ended, judged as late): how far a call may come from
+// the moment it was due before a hang suite calls it a delay. The 15-s timers of that run came 4–13 ms off; an adapter that
+// really waits comes a whole request timeout late, and the shortest one of the fleet is 4 s.
+const RHYTHM_SLACK_MS = 1000;
 // Round 113 (the limits count each installation on its own — two quick starts of one installation still count together):
 // how long the suite "a restart right after the start" waits at most for the restarted process to fall quiet.
 const RESTART_QUIET_DEADLINE_MS = 120000;
@@ -434,7 +454,7 @@ async function resetInstanceNative(harness, native) {
  * fails loudly when a version drops one (clearInstanceData, restartAsTheHost).
  *
  * @param {import("@iobroker/testing").IntegrationTestHarness} harness
- * @returns {{ testDir: string, _adapterExit: unknown }} the same harness
+ * @returns {{ testDir: string, _adapterExit: unknown, _adapterProcess: unknown }} the same harness
  */
 const internals = harness => /** @type {any} */ (harness);
 
@@ -636,17 +656,12 @@ function seededValue(obj) {
  * in that name alone (a paired client's device type, measured in the round 177 lab run), and its new object carries
  * the current texts or is red there.
  * Round 177: the user's aliases on those states (userAliases) are there too, before the start.
- * Round 189 (R189-32): every state holds a value (seededValue; what it holds is read back into SEEDED_VALUES), and the
- * first state the release moves stands bare under its new id already — a move that stopped after it wrote its first new
- * datapoint, before the recording, the value and the delete; the start completes it.
+ * Round 189 (R189-32): every state holds a value (seededValue; what it holds is read back into SEEDED_VALUES).
  *
  * @param {import("@iobroker/testing").IntegrationTestHarness} harness
  * @param {Record<string, ioBroker.Object>} previous the previous release's inventory
  */
 async function seedPrevious(harness, previous) {
-  const stopped = Object.keys(MOVES)
-    .sort()
-    .find(id => previous[id]?.type === "state");
   const states = Object.keys(previous).filter(id => previous[id].type === "state");
   // round 157 (inventory-template audit V31): the objects are independent — written together, not one after the other
   await Promise.all([
@@ -673,15 +688,6 @@ async function seedPrevious(harness, previous) {
       }),
     ),
     ...states.map(id => harness.states.setStateAsync(id, seededValue(previous[id]))),
-    ...(stopped
-      ? [
-          harness.objects.setObjectAsync(MOVES[stopped], {
-            type: "state",
-            common: { ...previous[stopped].common, custom: undefined },
-            native: {},
-          }),
-        ]
-      : []),
   ]);
   await Promise.all(
     states.map(async id => {
@@ -862,7 +868,8 @@ function startHang() {
 
 /**
  * Round 100: wait until every other counterpart was reached, at most HANG_DEADLINE_MS, then let the hung one go. Returns
- * every call since the start; feedFixtures runs alongside, because it may wait for the hung counterpart too.
+ * every call since the start and `end`, the moment that deadline is over (round 204: a hung one never given up is judged
+ * up to there); feedFixtures runs alongside, because it may wait for the hung counterpart too.
  *
  * @param {import("@iobroker/testing").IntegrationTestHarness} harness
  * @param {{ hung: string | null, others: string[], usual: Record<string, number>, since: number }} hang what startHang chose
@@ -879,6 +886,7 @@ async function playHang(harness, hang, restarts) {
       err => err,
     );
     let calls = [];
+    let end = 0;
     const reached = async () => {
       // A restart the host plays ends the process, and its hung connections close as if it gave up: only the process
       // started last is judged, its deadline counting from its own first call (a restart costs it nothing).
@@ -886,13 +894,13 @@ async function playHang(harness, hang, restarts) {
       const all = readCalls(hang.since);
       const pid = [...new Set(all.map(c => c.pid))].at(-1);
       calls = all.filter(c => c.pid === pid);
+      end = (calls[0]?.t ?? hang.since) + HANG_DEADLINE_MS;
       return (
-        hang.others.every(k => calls.some(c => !c.kind.startsWith("hang-") && channel(c) === k)) ||
-        Date.now() > (calls[0]?.t ?? hang.since) + HANG_DEADLINE_MS
+        hang.others.every(k => calls.some(c => !c.kind.startsWith("hang-") && channel(c) === k)) || Date.now() > end
       );
     };
     await waitWindow("every other counterpart reached while one hangs", Infinity, reached, 500);
-    played = { ...hang, calls };
+    played = { ...hang, calls, end };
   } finally {
     fs.rmSync(HANG_FLAG, { force: true });
   }
@@ -1307,13 +1315,7 @@ function networkUse(seen) {
   return fs
     .readdirSync(RESOURCE_DIR)
     .filter(f => f.endsWith(".net") && !seen.has(f))
-    .flatMap(f =>
-      fs
-        .readFileSync(path.join(RESOURCE_DIR, f), "utf8")
-        .split("\n")
-        .filter(Boolean)
-        .map(l => JSON.parse(l)),
-    )
+    .flatMap(f => jsonLines(fs.readFileSync(path.join(RESOURCE_DIR, f), "utf8")))
     .filter(r => !r.hook);
 }
 
@@ -1410,13 +1412,7 @@ function fileWrites() {
   return fs
     .readdirSync(RESOURCE_DIR)
     .filter(f => f.endsWith(".files"))
-    .flatMap(f =>
-      fs
-        .readFileSync(path.join(RESOURCE_DIR, f), "utf8")
-        .split("\n")
-        .filter(Boolean)
-        .map(l => JSON.parse(l)),
-    );
+    .flatMap(f => jsonLines(fs.readFileSync(path.join(RESOURCE_DIR, f), "utf8")));
 }
 
 /**
@@ -1431,11 +1427,7 @@ function readAnswers(from, until = Infinity, own = new Set()) {
     .readdirSync(RESOURCE_DIR)
     .filter(f => f.endsWith(".answers"))
     .flatMap(f => {
-      const all = fs
-        .readFileSync(path.join(RESOURCE_DIR, f), "utf8")
-        .split("\n")
-        .filter(Boolean)
-        .map(l => JSON.parse(l));
+      const all = jsonLines(fs.readFileSync(path.join(RESOURCE_DIR, f), "utf8"));
       const asked = all.findIndex(a => own.has(a.local));
       return (asked < 0 ? all : all.slice(0, asked)).filter(a => a.kind !== "asked");
     })
@@ -1727,338 +1719,446 @@ module.exports = function inventory(own) {
         });
       });
 
-      // Round 87 (krobi 2026-10-02 23:26): every counterpart gone — a power cut, every network path of the adapter
-      // process fails — and back. The adapter shows it in OUTAGE_SHOWN and does nothing else: no object is deleted or
-      // written, and the log stays quiet (krobi 2026-10-03: an outage is a state, for a device and a cloud alike).
-      suite("counterpart gone and back", getHarness => {
+      // R204-27 (findings c475be7bb262, b31242b2f7f0, 7bb4c8a2454f, 83ae5459d22a — homeconnect 2026-12-17: the datapoints
+      // of its app access reached neither the inventory nor G8): one start in every other value of the settings page
+      // (settingsWays), one after the other on the same installation as a user switches them; what only those settings
+      // create, and another form of a datapoint the inventory holds, goes beside the inventory (otherSettingsObjects). A way
+      // that reaches none of the counterparts src/lib/api-limits.json declares was never played (finding 53ed11ae0e25:
+      // homeconnect's app access without an app login asks no device and showed an empty tree)
+      suite("every other value of its settings", getHarness => {
         let harness;
-        let watch;
-        let restarts;
-        let outage;
+        /** @type {{ way: Record<string, unknown>, objects: Record<string, any>, stopped: boolean, alone: boolean }[]} */
+        const runs = [];
         before(async function () {
-          // round 157 (inventory-template audit V28): show + hold + return (each up to OUTAGE_DEADLINE_MS), SETTLE_MS and
-          // the start before them — with 120 s the mocha timeout could take the place of the suite's own message
-          this.timeout(3 * OUTAGE_DEADLINE_MS + SETTLE_MS + 240000);
+          const ways = settingsWays(ADAPTER_DIR, await fixtureNative());
+          const declared = fs.existsSync(API_LIMITS) ? apiLimits() : [];
+          this.timeout((ways.length + 1) * (START_DEADLINE_MS + STOP_DEADLINE_MS + 120000));
           harness = getHarness();
           clearInstanceData(harness);
-          watch = await watchObjectWrites(harness);
-          await resetInstanceNative(harness, await fixtureNative());
           await seedInstanceObjects(harness);
           await setSystemLanguage(harness, FIRST_LANGUAGE);
-          restarts = playControllerRestarts(harness, watch, NETWORK_HOOK);
-          await harness.startAdapterAndWait(false, adapterEnv(NETWORK_HOOK));
-          await feedFixtures(harness);
-          await restarts.done;
-          await waitForAdapterWork(harness);
-          outage = await playOutage(harness, watch);
-        });
-        // Mocha may give up on before() while playOutage still waits — the next suite must not start cut.
-        after(() => fs.rmSync(OUTAGE_FLAG, { force: true }));
-
-        it("cuts every network path of the adapter", function () {
-          const markers = fs.readdirSync(RESOURCE_DIR).filter(f => f.endsWith(".outage"));
-          assert.ok(
-            markers.length > 0,
-            "the outage switch never went on in an adapter process — a start without NETWORK_HOOK as its last hook",
-          );
-          const replaced = markers.flatMap(
-            f => JSON.parse(fs.readFileSync(path.join(RESOURCE_DIR, f), "utf8")).replaced,
-          );
-          assert.deepStrictEqual(
-            replaced,
-            [],
-            `patches of the outage switch a later hook replaced:\n${replaced.join("\n")}`,
-          );
-        });
-
-        // Round 104 (krobi 2026-10-06 17:55, F1/GV-04): an outage shows only on reachability — OUTAGE_SHOWN may name
-        // no other state, or a value reset by the outage would hide behind it
-        it("shows the outage only on states that tell reachability", async function () {
-          const roles = [
-            "indicator.connected",
-            "indicator.reachable",
-            "indicator.alive",
-            "indicator.maintenance.unreach",
-          ];
-          const other = [];
-          for (const id of Object.keys(OUTAGE_SHOWN)) {
-            const obj = await harness.objects.getObjectAsync(`${NS}${id}`);
-            const role = String(obj?.common?.role ?? "");
-            if (
-              !roles.some(r => role === r || role.startsWith(`${r}.`)) &&
-              !/(online|connect|reach|alive)/i.test(id.split(".").at(-1) ?? "")
-            ) {
-              other.push(`${id} (role ${role || "none"})`);
+          for (const way of ways) {
+            if (runs.length > 0) {
+              await harness.states.setState(`system.adapter.${ADAPTER}.0.alive`, {
+                val: false,
+                ack: true,
+                from: "system.host.testing",
+              });
+              internals(harness)._adapterExit = undefined;
+              // R204-73: it forgets the process only in stopAdapter — one that ended by itself would refuse the next start
+              internals(harness)._adapterProcess = undefined;
+              assert.ok(
+                !harness.didAdapterStop() && !harness.isAdapterRunning(),
+                "@iobroker/testing changed its exit marker — the ways need a new form",
+              );
+            }
+            const since = Date.now();
+            await resetInstanceNative(harness, { ...(await fixtureNative(way)), ...way });
+            const restarts = playControllerRestarts(harness, null, NETWORK_HOOK);
+            await withinDeadline(
+              harness.startAdapterAndWait(false, adapterEnv(NETWORK_HOOK)),
+              START_DEADLINE_MS,
+              `the adapter did not start with ${wayWords(way)}`,
+            );
+            await feedFixtures(harness);
+            await restarts.done;
+            await waitForAdapterWork(harness);
+            const calls = limitCalls(RESOURCE_DIR, readCalls(since), false, since);
+            const alone = reachedNoCounterpart(calls, declared);
+            runs.push({
+              way,
+              objects: await dumpObjects(harness),
+              // R204-73: the end of a run that ends itself (`common.mode` `schedule`, `once`) is no break
+              stopped: harness.didAdapterStop() && !endedItsRun(harness, ADAPTER_DIR),
+              alone,
+            });
+            if (!harness.didAdapterStop()) {
+              await withinDeadline(
+                harness.stopAdapter(),
+                STOP_DEADLINE_MS,
+                `the adapter did not stop with ${wayWords(way)}`,
+              );
             }
           }
+        });
+
+        it("runs in every other value of its settings", function () {
+          const ended = runs.filter(r => r.stopped).map(r => wayWords(r.way));
           assert.deepStrictEqual(
-            other,
+            ended,
             [],
-            `OUTAGE_SHOWN names states that do not tell reachability:\n${other.join("\n")}`,
+            `ended in these settings — fixtureNative(extra) gives each the fixture it needs:\n${ended.join("\n")}`,
           );
         });
 
-        it("deletes no object while its counterpart is gone", function () {
-          const lost = [...new Set(watch.deleted.slice(outage.deleted))];
-          assert.deepStrictEqual(lost, [], `objects deleted during the outage or the return:\n${lost.join("\n")}`);
-        });
-
-        it("writes no object while its counterpart is gone", function () {
-          const written = [...new Set(watch.times.filter(([, t]) => t >= outage.cut).map(([id]) => id))];
+        it("reaches a counterpart in every other value of its settings", function () {
+          const alone = runs.filter(r => r.alone).map(r => wayWords(r.way));
           assert.deepStrictEqual(
-            written,
+            alone,
             [],
-            `objects written during the outage or the return:\n${written.join("\n")}`,
+            `reached no counterpart src/lib/api-limits.json declares in these settings, so the run shows nothing of them — fixtureNative(extra) gives each the fixture it needs (a login, a device):\n${alone.join("\n")}`,
           );
         });
 
-        // Round 96 (krobi 2026-10-06 17:55–17:56): while the counterpart is gone no value changes but the ones that
-        // show the outage; at the return fresh values are fine, a value emptied or set back to its default is not.
-        // A thing the source itself reports as removed (a delivered parcel, a system taken out of the server) is not
-        // an outage — this suite never plays that.
-        it("keeps every value while its counterpart is gone", function () {
-          const shown = new Set(Object.keys(OUTAGE_SHOWN).map(id => `${NS}${id}`));
-          const empty = new Set([null, canonical(null), canonical("")]);
-          const reset = outage.writes
-            .filter(([id, val]) => !shown.has(id) && val !== outage.values.get(id))
-            .filter(([id, val, t]) => t < outage.back || empty.has(val) || val === outage.defs.get(id))
-            .map(
-              ([id, val]) => `${id} = ${val === null ? "(deleted)" : val}, before ${outage.values.get(id) ?? "(none)"}`,
+        it("writes test/objects.inventory.ways.json", function () {
+          const inventory = JSON.parse(fs.readFileSync(INVENTORY, "utf8"));
+          const found = otherSettingsObjects(inventory, runs);
+          fs.writeFileSync(OBJECTS_OTHER_SETTINGS, `${JSON.stringify(found, null, 2)}\n`);
+        });
+      });
+
+      // R204-70: the suites that disturb a counterpart are there where src/lib/api-limits.json declares one — the
+      // network hook says nothing of it, an adapter with an address choice alone carries the hook too. An adapter with
+      // a counterpart whose file is missing is a finding of the audit (`audit_api_limits`)
+      if (fs.existsSync(API_LIMITS)) {
+        // Round 87 (krobi 2026-10-02 23:26): every counterpart gone — a power cut, every network path of the adapter
+        // process fails — and back. The adapter shows it in OUTAGE_SHOWN and does nothing else: no object is deleted or
+        // written, and the log stays quiet (krobi 2026-10-03: an outage is a state, for a device and a cloud alike).
+        suite("counterpart gone and back", getHarness => {
+          let harness;
+          let watch;
+          let restarts;
+          let outage;
+          before(async function () {
+            // round 157 (inventory-template audit V28): show + hold + return (each up to OUTAGE_DEADLINE_MS), SETTLE_MS and
+            // the start before them — with 120 s the mocha timeout could take the place of the suite's own message
+            this.timeout(3 * OUTAGE_DEADLINE_MS + SETTLE_MS + 240000);
+            harness = getHarness();
+            clearInstanceData(harness);
+            watch = await watchObjectWrites(harness);
+            await resetInstanceNative(harness, await fixtureNative());
+            await seedInstanceObjects(harness);
+            await setSystemLanguage(harness, FIRST_LANGUAGE);
+            restarts = playControllerRestarts(harness, watch, NETWORK_HOOK);
+            await harness.startAdapterAndWait(false, adapterEnv(NETWORK_HOOK));
+            await feedFixtures(harness);
+            await restarts.done;
+            await waitForAdapterWork(harness);
+            outage = await playOutage(harness, watch);
+          });
+          // Mocha may give up on before() while playOutage still waits — the next suite must not start cut.
+          after(() => fs.rmSync(OUTAGE_FLAG, { force: true }));
+
+          it("cuts every network path of the adapter", function () {
+            const markers = fs.readdirSync(RESOURCE_DIR).filter(f => f.endsWith(".outage"));
+            assert.ok(
+              markers.length > 0,
+              "the outage switch never went on in an adapter process — a start without NETWORK_HOOK as its last hook",
             );
-          assert.deepStrictEqual(
-            [...new Set(reset)],
-            [],
-            `values changed during the outage or reset at the return:\n${[...new Set(reset)].join("\n")}`,
-          );
+            const replaced = markers.flatMap(
+              f => JSON.parse(fs.readFileSync(path.join(RESOURCE_DIR, f), "utf8")).replaced,
+            );
+            assert.deepStrictEqual(
+              replaced,
+              [],
+              `patches of the outage switch a later hook replaced:\n${replaced.join("\n")}`,
+            );
+          });
+
+          // Round 104 (krobi 2026-10-06 17:55, F1/GV-04): an outage shows only on reachability — OUTAGE_SHOWN may name
+          // no other state, or a value reset by the outage would hide behind it
+          it("shows the outage only on states that tell reachability", async function () {
+            const roles = [
+              "indicator.connected",
+              "indicator.reachable",
+              "indicator.alive",
+              "indicator.maintenance.unreach",
+            ];
+            const other = [];
+            for (const id of Object.keys(OUTAGE_SHOWN)) {
+              const obj = await harness.objects.getObjectAsync(`${NS}${id}`);
+              const role = String(obj?.common?.role ?? "");
+              if (
+                !roles.some(r => role === r || role.startsWith(`${r}.`)) &&
+                !/(online|connect|reach|alive)/i.test(id.split(".").at(-1) ?? "")
+              ) {
+                other.push(`${id} (role ${role || "none"})`);
+              }
+            }
+            assert.deepStrictEqual(
+              other,
+              [],
+              `OUTAGE_SHOWN names states that do not tell reachability:\n${other.join("\n")}`,
+            );
+          });
+
+          it("deletes no object while its counterpart is gone", function () {
+            const lost = [...new Set(watch.deleted.slice(outage.deleted))];
+            assert.deepStrictEqual(lost, [], `objects deleted during the outage or the return:\n${lost.join("\n")}`);
+          });
+
+          it("writes no object while its counterpart is gone", function () {
+            const written = [...new Set(watch.times.filter(([, t]) => t >= outage.cut).map(([id]) => id))];
+            assert.deepStrictEqual(
+              written,
+              [],
+              `objects written during the outage or the return:\n${written.join("\n")}`,
+            );
+          });
+
+          // Round 96 (krobi 2026-10-06 17:55–17:56): while the counterpart is gone no value changes but the ones that
+          // show the outage; at the return fresh values are fine, a value emptied or set back to its default is not.
+          // A thing the source itself reports as removed (a delivered parcel, a system taken out of the server) is not
+          // an outage — this suite never plays that.
+          it("keeps every value while its counterpart is gone", function () {
+            const shown = new Set(Object.keys(OUTAGE_SHOWN).map(id => `${NS}${id}`));
+            const empty = new Set([null, canonical(null), canonical("")]);
+            const reset = outage.writes
+              .filter(([id, val]) => !shown.has(id) && val !== outage.values.get(id))
+              .filter(([id, val, t]) => t < outage.back || empty.has(val) || val === outage.defs.get(id))
+              .map(
+                ([id, val]) =>
+                  `${id} = ${val === null ? "(deleted)" : val}, before ${outage.values.get(id) ?? "(none)"}`,
+              );
+            assert.deepStrictEqual(
+              [...new Set(reset)],
+              [],
+              `values changed during the outage or reset at the return:\n${[...new Set(reset)].join("\n")}`,
+            );
+          });
+
+          it("logs nothing above debug while its counterpart is gone", function () {
+            const loud = outage.lines
+              .filter(l => !["debug", "silly"].includes(l.level))
+              .map(l => `${l.level}: ${l.message}`);
+            assert.deepStrictEqual(
+              loud,
+              [],
+              `log lines above debug during the outage or the return:\n${loud.join("\n")}`,
+            );
+          });
+
+          it("restarts at most once for its own instance object", function () {
+            assert.deepStrictEqual(restarts.again, [], "the instance object changed again after the restart it caused");
+          });
         });
 
-        it("logs nothing above debug while its counterpart is gone", function () {
-          const loud = outage.lines
-            .filter(l => !["debug", "silly"].includes(l.level))
-            .map(l => `${l.level}: ${l.message}`);
-          assert.deepStrictEqual(
-            loud,
-            [],
-            `log lines above debug during the outage or the return:\n${loud.join("\n")}`,
-          );
+        // Round 113 (the limits count each installation on its own, rule 9 of the tool: what was blocked stays blocked): the
+        // instance restarts right after its first start, the data folder kept as a host keeps it. An adapter that fetches
+        // everything again on every start calls its account twice within a minute — the limit judgement of
+        // test/fleet-suites.js (round 171, over the whole run) judges this installation with both processes.
+        suite("a restart right after the start", getHarness => {
+          let harness;
+          let watch;
+          let restarts;
+          let pids;
+          before(async function () {
+            this.timeout(
+              120000 + STOP_DEADLINE_MS + RESTART_DELAY_MS + START_DEADLINE_MS + RESTART_QUIET_DEADLINE_MS + 60000,
+            );
+            harness = getHarness();
+            clearInstanceData(harness);
+            countThisInstallation();
+            watch = await watchObjectWrites(harness);
+            await resetInstanceNative(harness, await fixtureNative());
+            await seedInstanceObjects(harness);
+            await setSystemLanguage(harness, FIRST_LANGUAGE);
+            const since = Date.now();
+            restarts = playControllerRestarts(harness, watch, NETWORK_HOOK);
+            await harness.startAdapterAndWait(false, adapterEnv(NETWORK_HOOK));
+            await feedFixtures(harness);
+            await restarts.done;
+            await waitForAdapterWork(harness);
+            const again = Date.now();
+            await restartAsTheHost(harness, watch, "right after the start", NETWORK_HOOK);
+            await feedFixtures(harness);
+            await waitForQuietCalls(again);
+            pids = new Set(readCalls(since).map(c => c.pid));
+          });
+          after(() => {
+            counting = false;
+          });
+
+          it("comes up again in the same installation", function () {
+            assert.ok(
+              pids.size >= 2,
+              `${pids.size} counted process(es) after the restart — the limit test would judge one start only`,
+            );
+          });
         });
 
-        it("restarts at most once for its own instance object", function () {
-          assert.deepStrictEqual(restarts.again, [], "the instance object changed again after the restart it caused");
-        });
-      });
+        // Round 100 (krobi 2026-10-07 10:12/10:14): one counterpart hangs from the start — the adapter reaches every other one
+        // before it gives up on the hung one, so one device never blocks another. Every call of this run and the one before
+        // goes to a counterpart the adapter declares in src/lib/api-limits.json; its limits test/fleet-suites.js judges over
+        // the whole run and presses (round 171).
+        suite("one counterpart hangs", getHarness => {
+          let harness;
+          let watch;
+          let restarts;
+          let hang;
+          before(async function () {
+            this.timeout(HANG_DEADLINE_MS + STOP_DEADLINE_MS + RESTART_DELAY_MS + START_DEADLINE_MS + 120000);
+            harness = getHarness();
+            clearInstanceData(harness);
+            countThisInstallation();
+            watch = await watchObjectWrites(harness);
+            await resetInstanceNative(harness, await fixtureNative());
+            await seedInstanceObjects(harness);
+            await setSystemLanguage(harness, FIRST_LANGUAGE);
+            restarts = playControllerRestarts(harness, watch, NETWORK_HOOK);
+            hang = startHang();
+            await harness.startAdapterAndWait(false, adapterEnv(NETWORK_HOOK));
+            hang = await playHang(harness, hang, restarts);
+          });
+          after(() => {
+            counting = false;
+          });
+          // Mocha may give up on before() while playHang still waits — the next suite must not start with a hung counterpart.
+          after(() => fs.rmSync(HANG_FLAG, { force: true }));
 
-      // Round 113 (the limits count each installation on its own, rule 9 of the tool: what was blocked stays blocked): the
-      // instance restarts right after its first start, the data folder kept as a host keeps it. An adapter that fetches
-      // everything again on every start calls its account twice within a minute — the limit judgement of
-      // test/fleet-suites.js (round 171, over the whole run) judges this installation with both processes.
-      suite("a restart right after the start", getHarness => {
-        let harness;
-        let watch;
-        let restarts;
-        let pids;
-        before(async function () {
-          this.timeout(
-            120000 + STOP_DEADLINE_MS + RESTART_DELAY_MS + START_DEADLINE_MS + RESTART_QUIET_DEADLINE_MS + 60000,
-          );
-          harness = getHarness();
-          clearInstanceData(harness);
-          countThisInstallation();
-          watch = await watchObjectWrites(harness);
-          await resetInstanceNative(harness, await fixtureNative());
-          await seedInstanceObjects(harness);
-          await setSystemLanguage(harness, FIRST_LANGUAGE);
-          const since = Date.now();
-          restarts = playControllerRestarts(harness, watch, NETWORK_HOOK);
-          await harness.startAdapterAndWait(false, adapterEnv(NETWORK_HOOK));
-          await feedFixtures(harness);
-          await restarts.done;
-          await waitForAdapterWork(harness);
-          const again = Date.now();
-          await restartAsTheHost(harness, watch, "right after the start", NETWORK_HOOK);
-          await feedFixtures(harness);
-          await waitForQuietCalls(again);
-          pids = new Set(readCalls(since).map(c => c.pid));
-        });
-        after(() => {
-          counting = false;
-        });
+          it("reaches every other counterpart before it gives up on a hung one", function () {
+            // a host hangs as a whole, or one channel `<host> <port>` (round 104) — its idle line names the port then
+            const hungIs = c =>
+              hang.hung.includes(" ")
+                ? `${c.host} ${c.port}` === hang.hung
+                : c.host === hang.hung && c.port === undefined;
+            assert.ok(
+              hang.hung === null ||
+                hang.calls.some(
+                  c => c.kind === "hang-start" && (c.host === hang.hung || `${c.host} ${c.port}` === hang.hung),
+                ),
+              `${hang.hung} never hung — a pooled connection or a hook below answered for it`,
+            );
+            const end = hang.calls.find(c => c.kind === "hang-idle" && hungIs(c))?.t ?? hang.end;
+            // round 113 (govee inv4): a channel first reached in the starts before only after the moment this process
+            // gave up on the hung one (counted from its first line) cannot show a wait — it is judged where it came earlier
+            // round 204: one that usually comes less than the slack before that moment shows none either, and a hung one never
+            // given up ends with the measurement (`hang.end`) — a channel that comes later still was never due in it
+            const gaveUp = end - (hang.calls[0]?.t ?? end);
+            const judged = hang.others.filter(k => hang.usual[k] + RHYTHM_SLACK_MS < gaveUp);
+            if (hang.hung !== null && judged.length === 0) {
+              console.log(
+                `      no other counterpart came before ${hang.hung} was given up in the starts before — this run measured nothing`,
+              );
+            }
+            const late = judged.filter(
+              k => !(hang.calls.find(c => !c.kind.startsWith("hang-") && channel(c) === k)?.t < end),
+            );
+            assert.deepStrictEqual(
+              late,
+              [],
+              `reached only after the adapter gave up on the hung ${hang.hung}, or never:\n${late.join("\n")}`,
+            );
+          });
 
-        it("comes up again in the same installation", function () {
-          assert.ok(
-            pids.size >= 2,
-            `${pids.size} counted process(es) after the restart — the limit test would judge one start only`,
-          );
-        });
-      });
+          it("restarts at most once for its own instance object", function () {
+            assert.deepStrictEqual(restarts.again, [], "the instance object changed again after the restart it caused");
+          });
 
-      // Round 100 (krobi 2026-10-07 10:12/10:14): one counterpart hangs from the start — the adapter reaches every other one
-      // before it gives up on the hung one, so one device never blocks another. Every call of this run and the one before
-      // goes to a counterpart the adapter declares in src/lib/api-limits.json; its limits test/fleet-suites.js judges over
-      // the whole run and presses (round 171).
-      suite("one counterpart hangs", getHarness => {
-        let harness;
-        let watch;
-        let restarts;
-        let hang;
-        before(async function () {
-          this.timeout(HANG_DEADLINE_MS + STOP_DEADLINE_MS + RESTART_DELAY_MS + START_DEADLINE_MS + 120000);
-          harness = getHarness();
-          clearInstanceData(harness);
-          countThisInstallation();
-          watch = await watchObjectWrites(harness);
-          await resetInstanceNative(harness, await fixtureNative());
-          await seedInstanceObjects(harness);
-          await setSystemLanguage(harness, FIRST_LANGUAGE);
-          restarts = playControllerRestarts(harness, watch, NETWORK_HOOK);
-          hang = startHang();
-          await harness.startAdapterAndWait(false, adapterEnv(NETWORK_HOOK));
-          hang = await playHang(harness, hang, restarts);
-        });
-        after(() => {
-          counting = false;
-        });
-        // Mocha may give up on before() while playHang still waits — the next suite must not start with a hung counterpart.
-        after(() => fs.rmSync(HANG_FLAG, { force: true }));
-
-        it("reaches every other counterpart before it gives up on a hung one", function () {
-          // a host hangs as a whole, or one channel `<host> <port>` (round 104) — its idle line names the port then
-          const hungIs = c =>
-            hang.hung.includes(" ")
-              ? `${c.host} ${c.port}` === hang.hung
-              : c.host === hang.hung && c.port === undefined;
-          assert.ok(
-            hang.hung === null ||
-              hang.calls.some(
-                c => c.kind === "hang-start" && (c.host === hang.hung || `${c.host} ${c.port}` === hang.hung),
+          it("calls only counterparts it declares", function () {
+            const declared = apiLimits();
+            const unknown = [
+              ...new Set(
+                limitCalls(RESOURCE_DIR, readCalls(), false)
+                  .filter(c => !declared.some(d => fits(c, d.match)))
+                  .map(c => `${c.kind} ${c.host}:${c.port}`),
               ),
-            `${hang.hung} never hung — a pooled connection or a hook below answered for it`,
-          );
-          const end = hang.calls.find(c => c.kind === "hang-idle" && hungIs(c))?.t ?? Infinity;
-          // round 113 (govee inv4): a channel first reached in the starts before only after the moment this process
-          // gave up on the hung one (counted from its first line) cannot show a wait — it is judged where it came earlier
-          const gaveUp = end - (hang.calls[0]?.t ?? end);
-          const judged = hang.others.filter(k => hang.usual[k] < gaveUp);
-          if (hang.hung !== null && judged.length === 0) {
-            console.log(
-              `      no other counterpart came before ${hang.hung} was given up in the starts before — this run measured nothing`,
+            ];
+            assert.deepStrictEqual(
+              unknown,
+              [],
+              `calls to counterparts src/lib/api-limits.json does not declare:\n${unknown.join("\n")}`,
             );
-          }
-          const late = judged.filter(
-            k => !(hang.calls.find(c => !c.kind.startsWith("hang-") && channel(c) === k)?.t < end),
-          );
-          assert.deepStrictEqual(
-            late,
-            [],
-            `reached only after the adapter gave up on the hung ${hang.hung}, or never:\n${late.join("\n")}`,
-          );
+          });
         });
 
-        it("restarts at most once for its own instance object", function () {
-          assert.deepStrictEqual(restarts.again, [], "the instance object changed again after the restart it caused");
-        });
+        // Round 107 (W100-5): the same rule while the adapter already runs — a device that answered and then stops answering
+        // never delays the others. A queue every device shares after its first contact is red here; the suite above, where
+        // the device hangs from the start, cannot see it (measured round 100 on a yamaha copy).
+        suite("one counterpart hangs mid-run", getHarness => {
+          let harness;
+          let watch;
+          let restarts;
+          let hang;
+          before(async function () {
+            this.timeout(
+              HANG_WARMUP_MS + HANG_DEADLINE_MS + STOP_DEADLINE_MS + RESTART_DELAY_MS + START_DEADLINE_MS + 120000,
+            );
+            harness = getHarness();
+            clearInstanceData(harness);
+            countThisInstallation();
+            watch = await watchObjectWrites(harness);
+            await resetInstanceNative(harness, await fixtureNative());
+            await seedInstanceObjects(harness);
+            await setSystemLanguage(harness, FIRST_LANGUAGE);
+            restarts = playControllerRestarts(harness, watch, NETWORK_HOOK);
+            await harness.startAdapterAndWait(false, adapterEnv(NETWORK_HOOK));
+            hang = await playHangMidRun(harness, restarts);
+          });
+          after(() => {
+            counting = false;
+          });
+          // Mocha may give up on before() while playHangMidRun still waits — the next suite must not start with a hung counterpart.
+          after(() => fs.rmSync(HANG_FLAG, { force: true }));
 
-        it("calls only counterparts it declares", function () {
-          const declared = apiLimits();
-          const unknown = [
-            ...new Set(
-              limitCalls(RESOURCE_DIR, readCalls(), false)
-                .filter(c => !declared.some(d => fits(c, d.match)))
-                .map(c => `${c.kind} ${c.host}:${c.port}`),
-            ),
-          ];
-          assert.deepStrictEqual(
-            unknown,
-            [],
-            `calls to counterparts src/lib/api-limits.json does not declare:\n${unknown.join("\n")}`,
-          );
-        });
-      });
-
-      // Round 107 (W100-5): the same rule while the adapter already runs — a device that answered and then stops answering
-      // never delays the others. A queue every device shares after its first contact is red here; the suite above, where
-      // the device hangs from the start, cannot see it (measured round 100 on a yamaha copy).
-      suite("one counterpart hangs mid-run", getHarness => {
-        let harness;
-        let watch;
-        let restarts;
-        let hang;
-        before(async function () {
-          this.timeout(
-            HANG_WARMUP_MS + HANG_DEADLINE_MS + STOP_DEADLINE_MS + RESTART_DELAY_MS + START_DEADLINE_MS + 120000,
-          );
-          harness = getHarness();
-          clearInstanceData(harness);
-          countThisInstallation();
-          watch = await watchObjectWrites(harness);
-          await resetInstanceNative(harness, await fixtureNative());
-          await seedInstanceObjects(harness);
-          await setSystemLanguage(harness, FIRST_LANGUAGE);
-          restarts = playControllerRestarts(harness, watch, NETWORK_HOOK);
-          await harness.startAdapterAndWait(false, adapterEnv(NETWORK_HOOK));
-          hang = await playHangMidRun(harness, restarts);
-        });
-        after(() => {
-          counting = false;
-        });
-        // Mocha may give up on before() while playHangMidRun still waits — the next suite must not start with a hung counterpart.
-        after(() => fs.rmSync(HANG_FLAG, { force: true }));
-
-        it("keeps every other counterpart in its rhythm while one hangs mid-run", function () {
-          if (hang.hung === null) {
-            return;
-          }
-          const starts = c => c.kind === "hang-start" && (c.host === hang.hung || `${c.host} ${c.port}` === hang.hung);
-          assert.ok(
-            hang.calls.some(starts),
-            `${hang.hung} never hung — a pooled connection or a hook below answered for it`,
-          );
-          // each attempt the adapter keeps open at the hung counterpart, from its hang-start to its own hang-end (a
-          // request it gives up after its timeout is one wait, a connection that went silent another); one still
-          // open ends at the deadline
-          const waits = [];
-          const open = new Map();
-          for (const c of hang.calls) {
-            const key = `${c.host} ${c.port}`;
-            if (starts(c)) {
-              open.set(key, [...(open.get(key) ?? []), c.t]);
-            } else if (c.kind === "hang-end" && open.get(key)?.length) {
-              waits.push([open.get(key).shift(), c.t]);
+          it("keeps every other counterpart in its rhythm while one hangs mid-run", function () {
+            if (hang.hung === null) {
+              return;
             }
-          }
-          for (const left of open.values()) {
-            waits.push(...left.map(s => [s, hang.end]));
-          }
-          // a channel is judged by the rhythm it showed itself: its largest gap between calls before the wait (fewer
-          // than two calls, or quiet for longer than that gap already, shows none) — it was due during the wait when
-          // its last call plus that gap fell inside it, and then its next call must come inside it too
-          const judged = [];
-          const late = [];
-          for (const k of hang.others) {
-            const times = hang.calls.filter(c => !c.kind.startsWith("hang-") && channel(c) === k).map(c => c.t);
-            for (const [s, e] of waits) {
-              const before = times.filter(t => t < s);
-              if (before.length < 2) {
-                continue;
-              }
-              const gap = Math.max(...before.slice(1).map((t, i) => t - before[i]));
-              const last = before[before.length - 1];
-              if (s - last > gap || last + gap >= e) {
-                continue;
-              }
-              judged.push(k);
-              if (!(times.find(t => t >= s) < e)) {
-                late.push(`${k}: due ${last + gap - s} ms into a wait of ${e - s} ms, reached only after it`);
-                break;
+            const starts = c =>
+              c.kind === "hang-start" && (c.host === hang.hung || `${c.host} ${c.port}` === hang.hung);
+            assert.ok(
+              hang.calls.some(starts),
+              `${hang.hung} never hung — a pooled connection or a hook below answered for it`,
+            );
+            // each attempt the adapter keeps open at the hung counterpart, from its hang-start to its own hang-end (a
+            // request it gives up after its timeout is one wait, a connection that went silent another); one still
+            // open ends at the deadline
+            const waits = [];
+            const open = new Map();
+            for (const c of hang.calls) {
+              const key = `${c.host} ${c.port}`;
+              if (starts(c)) {
+                open.set(key, [...(open.get(key) ?? []), c.t]);
+              } else if (c.kind === "hang-end" && open.get(key)?.length) {
+                waits.push([open.get(key).shift(), c.t]);
               }
             }
-          }
-          if (judged.length === 0) {
-            console.log(`      no other counterpart was due while ${hang.hung} hung — this run measured nothing`);
-          }
-          assert.deepStrictEqual(late, [], `waited for the hung ${hang.hung}:\n${late.join("\n")}`);
+            for (const left of open.values()) {
+              waits.push(...left.map(s => [s, hang.end]));
+            }
+            // a channel is judged by the rhythm it showed itself: its largest gap between calls before the wait (fewer
+            // than two calls, or quiet for longer than that gap already, shows none) — it was due during the wait when
+            // its last call plus that gap fell inside it, and then its next call must come inside it too
+            const judged = [];
+            const late = [];
+            for (const k of hang.others) {
+              const times = hang.calls.filter(c => !c.kind.startsWith("hang-") && channel(c) === k).map(c => c.t);
+              for (const [s, e] of waits) {
+                const before = times.filter(t => t < s);
+                if (before.length < 2) {
+                  continue;
+                }
+                const gap = Math.max(...before.slice(1).map((t, i) => t - before[i]));
+                const last = before[before.length - 1];
+                if (s - last > gap || last + gap >= e) {
+                  continue;
+                }
+                const due = last + gap;
+                const next = times.find(t => t >= s) ?? Infinity;
+                // round 204: due where the wait ends, and come at most the slack after that (or the measurement ended before the
+                // slack was over) — a timer that ran late, not a wait on the hung one
+                if (next >= e && Math.min(next, hang.end) - due <= RHYTHM_SLACK_MS) {
+                  continue;
+                }
+                judged.push(k);
+                if (next >= e) {
+                  const how =
+                    next === Infinity
+                      ? `not reached in the ${hang.end - due} ms until the measurement ended`
+                      : `reached ${next - due} ms late`;
+                  late.push(`${k}: due ${due - s} ms into a wait of ${e - s} ms, ${how}`);
+                  break;
+                }
+              }
+            }
+            if (judged.length === 0) {
+              console.log(`      no other counterpart was due while ${hang.hung} hung — this run measured nothing`);
+            }
+            assert.deepStrictEqual(late, [], `waited for the hung ${hang.hung}:\n${late.join("\n")}`);
+          });
         });
-      });
+      }
 
       // Round 104 (krobi 2026-10-03 12:01, GV-28 for every listener: an adapter that cannot communicate has a fatal
       // error): another program holds the adapter's own port before it starts. With no other path —
@@ -2142,101 +2242,104 @@ module.exports = function inventory(own) {
         });
       }
 
-      // Round 101 (krobi 2026-10-07 15:54, GV-13 as the fleet rule): no counterpart answers, every writable state gets
-      // one command — a command that reached a counterpart stays unconfirmed (`ack: false`), and where the adapter has
-      // writable states at least one command reaches a counterpart (otherwise the suite judged nothing).
-      suite("a command nobody answers stays unconfirmed", getHarness => {
-        let harness;
-        let watch;
-        let restarts;
-        let command;
-        before(async function () {
-          this.timeout(
-            HANG_DEADLINE_MS +
-              SETTLE_MS +
-              OUTAGE_DEADLINE_MS +
-              STOP_DEADLINE_MS +
-              RESTART_DELAY_MS +
-              START_DEADLINE_MS +
-              120000,
-          );
-          harness = getHarness();
-          clearInstanceData(harness);
-          watch = await watchObjectWrites(harness);
-          await resetInstanceNative(harness, await fixtureNative());
-          await seedInstanceObjects(harness);
-          await setSystemLanguage(harness, FIRST_LANGUAGE);
-          restarts = playControllerRestarts(harness, watch, NETWORK_HOOK);
-          await harness.startAdapterAndWait(false, adapterEnv(NETWORK_HOOK));
-          await feedFixtures(harness);
-          await restarts.done;
-          await waitForAdapterWork(harness);
-          command = await playCommands(harness);
-        });
-        // Mocha may give up on before() while playCommands still waits — the next suite must not start silenced.
-        after(() => fs.rmSync(HANG_FLAG, { force: true }));
+      // R204-70: a command reaches no counterpart where src/lib/api-limits.json declares none (`audit_api_limits`)
+      if (fs.existsSync(API_LIMITS)) {
+        // Round 101 (krobi 2026-10-07 15:54, GV-13 as the fleet rule): no counterpart answers, every writable state gets
+        // one command — a command that reached a counterpart stays unconfirmed (`ack: false`), and where the adapter has
+        // writable states at least one command reaches a counterpart (otherwise the suite judged nothing).
+        suite("a command nobody answers stays unconfirmed", getHarness => {
+          let harness;
+          let watch;
+          let restarts;
+          let command;
+          before(async function () {
+            this.timeout(
+              HANG_DEADLINE_MS +
+                SETTLE_MS +
+                OUTAGE_DEADLINE_MS +
+                STOP_DEADLINE_MS +
+                RESTART_DELAY_MS +
+                START_DEADLINE_MS +
+                120000,
+            );
+            harness = getHarness();
+            clearInstanceData(harness);
+            watch = await watchObjectWrites(harness);
+            await resetInstanceNative(harness, await fixtureNative());
+            await seedInstanceObjects(harness);
+            await setSystemLanguage(harness, FIRST_LANGUAGE);
+            restarts = playControllerRestarts(harness, watch, NETWORK_HOOK);
+            await harness.startAdapterAndWait(false, adapterEnv(NETWORK_HOOK));
+            await feedFixtures(harness);
+            await restarts.done;
+            await waitForAdapterWork(harness);
+            command = await playCommands(harness);
+          });
+          // Mocha may give up on before() while playCommands still waits — the next suite must not start silenced.
+          after(() => fs.rmSync(HANG_FLAG, { force: true }));
 
-        it("confirms no command no counterpart answered", function () {
-          // round 104: every writable state is judged, not only the ones whose call carried the command as its cause
-          // (a queue started before the command loses it — yamaha 11 of 436); nothing answers, so no `ack: true` but
-          // for a state LOCAL_STATES names as the adapter's own setting, and (round 107) for a state SEND_CONFIRMED
-          // grants whose command went out without waiting for an answer; (round 134) a write that offers no other
-          // entry of its list and reached no counterpart is no command
-          const local = new Set(LOCAL_STATES.map(id => `${NS}${id}`));
-          const idle = w => w.sole && !command.calls.some(c => c.cause === w.id);
-          const confirmed = command.writes
-            .filter(w => !idle(w) && !local.has(w.id) && !sentWithoutAnswer(command, w.id))
-            .filter(w => command.acks.some(([id, ts]) => id === w.id && ts >= w.t))
-            .map(w => `${w.id} = ${JSON.stringify(w.val)}`);
-          assert.deepStrictEqual(
-            confirmed,
-            [],
-            `acknowledged although no counterpart answered:\n${confirmed.join("\n")}`,
-          );
-        });
+          it("confirms no command no counterpart answered", function () {
+            // round 104: every writable state is judged, not only the ones whose call carried the command as its cause
+            // (a queue started before the command loses it — yamaha 11 of 436); nothing answers, so no `ack: true` but
+            // for a state LOCAL_STATES names as the adapter's own setting, and (round 107) for a state SEND_CONFIRMED
+            // grants whose command went out without waiting for an answer; (round 134) a write that offers no other
+            // entry of its list and reached no counterpart is no command
+            const local = new Set(LOCAL_STATES.map(id => `${NS}${id}`));
+            const idle = w => w.sole && !command.calls.some(c => c.cause === w.id);
+            const confirmed = command.writes
+              .filter(w => !idle(w) && !local.has(w.id) && !sentWithoutAnswer(command, w.id))
+              .filter(w => command.acks.some(([id, ts]) => id === w.id && ts >= w.t))
+              .map(w => `${w.id} = ${JSON.stringify(w.val)}`);
+            assert.deepStrictEqual(
+              confirmed,
+              [],
+              `acknowledged although no counterpart answered:\n${confirmed.join("\n")}`,
+            );
+          });
 
-        // Round 171 (hueemu 2026-11-07): only a write that is a command asks for a call — the adapter's own settings and
-        // a list offering only its current entry reach no counterpart
-        it("reaches a counterpart with its commands", function () {
-          const local = new Set(LOCAL_STATES.map(id => `${NS}${id}`));
-          const commands = command.writes.filter(w => !local.has(w.id) && !w.sole);
-          assert.ok(
-            commands.length === 0 || command.calls.length > 0,
-            `none of ${commands.length} commands reached a counterpart in its own context — a queue that started before the command, or no device command at all: the suite judged nothing`,
-          );
-        });
+          // Round 171 (hueemu 2026-11-07): only a write that is a command asks for a call — the adapter's own settings and
+          // a list offering only its current entry reach no counterpart
+          it("reaches a counterpart with its commands", function () {
+            const local = new Set(LOCAL_STATES.map(id => `${NS}${id}`));
+            const commands = command.writes.filter(w => !local.has(w.id) && !w.sole);
+            assert.ok(
+              commands.length === 0 || command.calls.length > 0,
+              `none of ${commands.length} commands reached a counterpart in its own context — a queue that started before the command, or no device command at all: the suite judged nothing`,
+            );
+          });
 
-        // Round 138: a state LOCAL_STATES names as the adapter's own setting reaches no counterpart when written —
-        // otherwise it is a command and the list took it out of the verdict above
-        it("treats no local state as a command", function () {
-          const local = new Set(LOCAL_STATES.map(id => `${NS}${id}`));
-          const sent = [...new Set(command.calls.filter(c => local.has(c.cause)).map(c => c.cause))];
-          assert.deepStrictEqual(
-            sent,
-            [],
-            `LOCAL_STATES names states whose write reached a counterpart — commands, not the adapter's own settings:\n${sent.join("\n")}`,
-          );
-        });
+          // Round 138: a state LOCAL_STATES names as the adapter's own setting reaches no counterpart when written —
+          // otherwise it is a command and the list took it out of the verdict above
+          it("treats no local state as a command", function () {
+            const local = new Set(LOCAL_STATES.map(id => `${NS}${id}`));
+            const sent = [...new Set(command.calls.filter(c => local.has(c.cause)).map(c => c.cause))];
+            assert.deepStrictEqual(
+              sent,
+              [],
+              `LOCAL_STATES names states whose write reached a counterpart — commands, not the adapter's own settings:\n${sent.join("\n")}`,
+            );
+          });
 
-        // Round 107 (K18, govee): a limit is proven only where the run reaches its counterpart — every counterpart
-        // src/lib/api-limits.json declares is called at least once in this run (every suite so far, the commands of this
-        // one last); one that only credentials or a protocol the fixtures lack would reach needs its fixture
-        it("reaches every counterpart it declares", function () {
-          const calls = limitCalls(RESOURCE_DIR, readCalls(), false);
-          const unreached = apiLimits()
-            .filter(d => !calls.some(c => fits(c, d.match)))
-            .map(d => d.name);
-          assert.deepStrictEqual(
-            unreached,
-            [],
-            `counterparts src/lib/api-limits.json declares that the run never reached — their limits are unproven:\n${unreached.join("\n")}`,
-          );
-        });
+          // Round 107 (K18, govee): a limit is proven only where the run reaches its counterpart — every counterpart
+          // src/lib/api-limits.json declares is called at least once in this run (every suite so far, the commands of this
+          // one last); one that only credentials or a protocol the fixtures lack would reach needs its fixture
+          it("reaches every counterpart it declares", function () {
+            const calls = limitCalls(RESOURCE_DIR, readCalls(), false);
+            const unreached = apiLimits()
+              .filter(d => !calls.some(c => fits(c, d.match)))
+              .map(d => d.name);
+            assert.deepStrictEqual(
+              unreached,
+              [],
+              `counterparts src/lib/api-limits.json declares that the run never reached — their limits are unproven:\n${unreached.join("\n")}`,
+            );
+          });
 
-        it("restarts at most once for its own instance object", function () {
-          assert.deepStrictEqual(restarts.again, [], "the instance object changed again after the restart it caused");
+          it("restarts at most once for its own instance object", function () {
+            assert.deepStrictEqual(restarts.again, [], "the instance object changed again after the restart it caused");
+          });
         });
-      });
+      }
 
       // Round 87 (krobi 2026-10-03 00:04): a device, account or entry named `info` never takes the place of the adapter's
       // own `info` channel — `info` and everything below it stay exactly what a fresh installation has.
@@ -2941,7 +3044,7 @@ module.exports = function inventory(own) {
 
       // Round 203 (R203-1): the adapter's own suites, after the template's and before the fleet suites — each through
       // the same `suite`, the bindings they write outside a suite named in own.suiteState/own.restoreState
-      own.suites?.(suite);
+      loudly(() => own.suites?.(suite))();
       // Round 124 (plan P5): the fleet suites — one master for every adapter, called with the helpers of this file.
       require("./fleet-suites.js")(suite, {
         ADAPTER_DIR,
@@ -3081,6 +3184,7 @@ module.exports.HANG_FLAG = HANG_FLAG;
 module.exports.TAKEN_WINDOW_MS = TAKEN_WINDOW_MS;
 module.exports.HANG_DEADLINE_MS = HANG_DEADLINE_MS;
 module.exports.HANG_WARMUP_MS = HANG_WARMUP_MS;
+module.exports.RHYTHM_SLACK_MS = RHYTHM_SLACK_MS;
 module.exports.RESTART_QUIET_DEADLINE_MS = RESTART_QUIET_DEADLINE_MS;
 module.exports.API_LIMITS = API_LIMITS;
 module.exports.COMMAND_WINDOW_MS = COMMAND_WINDOW_MS;

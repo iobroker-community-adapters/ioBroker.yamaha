@@ -6,17 +6,15 @@ import { join } from "node:path";
 // receiver expects — no display twins, no conversion of the adapter's own. The one conversion is the percent switch:
 // it turns the same datapoint into 0–100 %, is set per device for all of its zones, and is set in one place only.
 
-vi.mock("@iobroker/adapter-core", () => ({
-  Adapter: class {
-    public log = { silly: vi.fn(), debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-    public namespace = "yamaha.0";
-    public config: Record<string, unknown> = {};
-    public on = vi.fn();
-    constructor(_opts: unknown) {}
-  },
-  I18n: { init: vi.fn(() => Promise.resolve(undefined)) },
-  getAbsoluteInstanceDataDir: () => "/tmp/yamaha-data",
-}));
+// The adapter base without js-controller is the fleet's fake adapter: objects, states, log and timers in memory.
+vi.mock("@iobroker/adapter-core", async () => {
+  const { FakeAdapter } = await import("../lib/adapter-fake.js");
+  return {
+    Adapter: class extends FakeAdapter {},
+    I18n: { init: vi.fn(() => Promise.resolve(undefined)) },
+    getAbsoluteInstanceDataDir: () => "/tmp/yamaha-data",
+  };
+});
 
 import * as mainModule from "../main";
 const { Yamaha } = mainModule as unknown as { Yamaha: new () => ioBroker.Adapter };

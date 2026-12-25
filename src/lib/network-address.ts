@@ -117,13 +117,13 @@ LOOPBACK_V4.addSubnet("127.0.0.0", 8, "ipv4");
 const LINK_LOCAL_V4 = new BlockList();
 LINK_LOCAL_V4.addSubnet("169.254.0.0", 16, "ipv4");
 const BLOCKED_V6 = new BlockList();
-for (const [prefix, bits] of [
-  ["fec0::", 10],
-  ["::", 96],
-  ["3ffe::", 16],
-  ["2002::", 16],
-  ["2001::", 32],
-] as const) {
+for (const { prefix, bits } of [
+  { prefix: "fec0::", bits: 10 },
+  { prefix: "::", bits: 96 },
+  { prefix: "3ffe::", bits: 16 },
+  { prefix: "2002::", bits: 16 },
+  { prefix: "2001::", bits: 32 },
+]) {
   BLOCKED_V6.addSubnet(prefix, bits, "ipv6");
 }
 

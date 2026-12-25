@@ -64,10 +64,10 @@ umzieht, während der Adapter nicht läuft, findet aber erst die nächste Netzwe
   gefragt wird. Diese Modelle können Änderungen nicht von sich aus melden. 60 Sekunden sind
   sinnvoll; ein kürzeres Intervall erzeugt mehr Netzverkehr bei wenig Gewinn.
 - **Datenpunkte** — siehe unten.
-- **Datenpunkte mit Aufzeichnung löschen** — ein Datenpunkt, den der Adapter nicht mehr anbietet,
-  wird gelöscht, auch ein aufgezeichneter. Ausgeschaltet bleibt ein aufgezeichneter stehen und wird
-  im Log gezählt. **Auch die aufgezeichneten Daten löschen** entfernt zusätzlich das Aufgezeichnete;
-  das ist ab Werk aus.
+- **Datenpunkte löschen** — ein Datenpunkt, den der Adapter nicht mehr braucht, wird gelöscht, auch
+  einer, den du aufzeichnest oder ein anderer Adapter nutzt. Ausgeschaltet bleibt er stehen, und das
+  Log nennt ihn. **Auch die History-Werte löschen** entfernt zusätzlich die in history, sql oder
+  influxdb gespeicherten Werte; das ist ab Werk aus.
 
 ### Auf jeder Gerätekarte
 

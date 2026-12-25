@@ -7,42 +7,15 @@ import { join } from "node:path";
 // data directory — never a state, never the native part of an object — and no protocol builds a state for it.
 
 const dataDir = vi.hoisted(() => ({ path: "" }));
-vi.mock("@iobroker/adapter-core", () => ({
-  Adapter: class {
-    public log = { silly: vi.fn(), debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-    public namespace = "yamaha.0";
-    public config: Record<string, unknown> = {};
-    public on = vi.fn();
-    public objectWrites: Array<{ id: string; obj: Record<string, unknown> }> = [];
-    public stateWrites: string[] = [];
-    public extendObject = vi.fn((id: string, obj: Record<string, unknown>) => {
-      this.objectWrites.push({ id, obj });
-      return Promise.resolve();
-    });
-    public setForeignObject = vi.fn((id: string, obj: Record<string, unknown>) => {
-      this.objectWrites.push({ id, obj });
-      return Promise.resolve();
-    });
-    public setState = vi.fn((id: string) => {
-      this.stateWrites.push(id);
-      return Promise.resolve();
-    });
-    public setStateChangedAsync = vi.fn((id: string) => {
-      this.stateWrites.push(id);
-      return Promise.resolve({ notChanged: false });
-    });
-    public timers: Array<() => void> = [];
-    public setTimeout = vi.fn((cb: () => void) => {
-      this.timers.push(cb);
-      return { kind: "timeout" };
-    });
-    public clearTimeout = vi.fn();
-    public getObjectAsync = vi.fn(() => Promise.resolve({ type: "device", common: { name: "living" }, native: {} }));
-    constructor(_opts: unknown) {}
-  },
-  I18n: { init: vi.fn(() => Promise.resolve(undefined)) },
-  getAbsoluteInstanceDataDir: () => dataDir.path,
-}));
+// The adapter base without js-controller is the fleet's fake adapter: objects, states, log and timers in memory.
+vi.mock("@iobroker/adapter-core", async () => {
+  const { FakeAdapter } = await import("../lib/adapter-fake.js");
+  return {
+    Adapter: class extends FakeAdapter {},
+    I18n: { init: vi.fn(() => Promise.resolve(undefined)) },
+    getAbsoluteInstanceDataDir: () => dataDir.path,
+  };
+});
 
 import * as mainModule from "../main";
 const { Yamaha } = mainModule as unknown as { Yamaha: new () => ioBroker.Adapter };
@@ -52,9 +25,9 @@ import { YNCA_CATALOG } from "../lib/ynca/catalog";
 import { XML_AMP_CATALOG } from "../lib/xml/catalog";
 
 interface Internals {
-  objectWrites: Array<{ id: string; obj: Record<string, unknown> }>;
-  stateWrites: string[];
-  timers: Array<() => void>;
+  objects: Map<string, Record<string, unknown>>;
+  states: Map<string, unknown>;
+  runTimers(): number;
   deviceRecords: Map<string, { id: string; ip: string }>;
   readyDevices: Set<string>;
   loadDeviceProfile(deviceId: string): Promise<DeviceProfileStore>;
@@ -66,25 +39,22 @@ describe("Y-24 what the adapter remembers is no datapoint", () => {
   test("a learned profile goes into a file in the instance data directory, never into a state or native", async () => {
     dataDir.path = mkdtempSync(join(tmpdir(), "yamaha-y24-"));
     const adapter = new Yamaha() as unknown as Internals;
+    adapter.objects.set("yamaha.0.living", { type: "device", common: { name: "living" }, native: {} });
     adapter.deviceRecords.set("living", { id: "living", ip: "10.0.0.6" });
     adapter.readyDevices.add("living");
     // The adapter's own wiring: the profile it loads for a device persists through it.
     const store = await adapter.loadDeviceProfile("living");
     store.probeMemory.set("yxcIdentity", "RX-V6A|1.0");
     store.setTree({ shared: { power: ["yxc", "ynca"] }, transports: ["yxc", "ynca"], firmware: {} });
-    for (const fire of adapter.timers.splice(0)) {
-      fire();
-    }
+    expect(adapter.runTimers()).toBeGreaterThan(0);
     await new Promise(resolve => setTimeout(resolve, 0));
     const files = (): string[] => readdirSync(dataDir.path).map(name => readFileSync(join(dataDir.path, name), "utf8"));
     await vi.waitFor(() => expect(files().some(text => text.includes("RX-V6A|1.0"))).toBe(true));
-    expect(adapter.objectWrites.filter(w => JSON.stringify(w.obj).includes("RX-V6A|1.0"))).toEqual([]);
-    expect(
-      adapter.objectWrites.filter(
-        w => typeof (w.obj.native as Record<string, unknown> | undefined)?.[PROFILE_KEY] === "string",
-      ),
-    ).toEqual([]);
-    expect(adapter.stateWrites).toEqual([]);
+    // Neither the object database nor the states database holds any of it.
+    expect([...adapter.objects.keys()]).toEqual(["yamaha.0.living"]);
+    expect(JSON.stringify([...adapter.objects.values()])).not.toContain("RX-V6A|1.0");
+    expect(adapter.objects.get("yamaha.0.living")?.native).not.toHaveProperty(PROFILE_KEY);
+    expect([...adapter.states.keys()]).toEqual([]);
   });
 
   test("no protocol builds a datapoint for remembered device knowledge", () => {

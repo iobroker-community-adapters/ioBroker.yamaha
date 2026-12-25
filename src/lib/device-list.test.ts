@@ -82,19 +82,28 @@ describe("deviceListsOf — the device list read off the device objects (3.5.0, 
     ]);
   });
 
-  // A process that ended between the copy and the delete of an id move must not run the receiver twice.
-  test("a device in the middle of an id move is listed once: under its old id until the copy is whole", () => {
+  // A device whose move stays open must not run twice.
+  test("a device in the middle of an id move is listed once", () => {
     const entry = { entered: { name: "B_ro", ip: "10.0.0.6" } };
-    const halfway = deviceListsOf(
-      [device("B_ro", { ...entry, nextId: "rx-v685-2b3c" }), device("rx-v685-2b3c", { ...entry })],
+    const copy = device("rx-v685-2b3c", { ...entry, movedCarry: { from: `${NS}.B_ro` } });
+    const ids = (...objects: Array<ReturnType<typeof device>>): string[] =>
+      deviceListsOf(objects, NS).entered.map(row => row.id);
+    expect(ids(device("B_ro", { ...entry, nextId: "rx-v685-2b3c" }), copy)).toEqual(["B_ro"]);
+    // The old one gone, only a room still waits to be written: the device lives here.
+    expect(ids(copy)).toEqual(["rx-v685-2b3c"]);
+    // A device made again under the old id moves nowhere.
+    expect(ids(device("B_ro", entry), copy)).toEqual(["B_ro", "rx-v685-2b3c"]);
+  });
+
+  test("another device at the id a move was decided for is listed beside it", () => {
+    const lists = deviceListsOf(
+      [
+        device("Bad", { entered: { name: "Bad", ip: "10.0.0.6" }, nextId: "rx-v473", movingTo: "rx-v473" }),
+        device("rx-v473", { entered: { name: "rx-v473", ip: "10.0.0.7" }, idScheme: ID_SCHEME }),
+      ],
       NS,
     );
-    expect(halfway.entered.map(row => row.id)).toEqual(["B_ro"]);
-    const whole = deviceListsOf(
-      [device("B_ro", { ...entry, nextId: "rx-v685-2b3c" }), device("rx-v685-2b3c", { ...entry, idScheme: ID_SCHEME })],
-      NS,
-    );
-    expect(whole.entered.map(row => row.id)).toEqual(["rx-v685-2b3c"]);
+    expect(lists.entered.map(row => row.id)).toEqual(["Bad", "rx-v473"]);
   });
 
   test("a journal that names its own id, or no text, moves nothing", () => {

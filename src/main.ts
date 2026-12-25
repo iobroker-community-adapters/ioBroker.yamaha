@@ -40,7 +40,7 @@ import {
 import { ID_SCHEME, modelId, RESERVED_DEVICE_IDS, serialId } from "./lib/device-id";
 import { TRANSPORT_LABELS } from "./lib/ready-line";
 import { nextIdOf, settledDevice } from "./lib/lifecycle/device-move";
-import { moveDatapoints, resumeMoves, type DatapointMoveAdapter } from "./lib/datapoint-move";
+import { journalTarget, moveDatapoints, resumeMoves } from "./lib/datapoint-move";
 import { failStart } from "./lib/start-failure";
 import { StateMirror } from "./lib/lifecycle/write-mirror";
 import { coveredBy, KnownObjects, mergedWith, type KnownObjectsAdapter } from "./lib/known-objects";
@@ -57,7 +57,14 @@ import { isExcluded, readDiscovered } from "./lib/discovered-store";
 import { discoveredStoreDeps } from "./lib/discovered-store-deps";
 import { deviceListsOf, storedFound, type DeviceLists, type EnteredDevice } from "./lib/device-list";
 import { type DeviceStores, deviceStoresOf, rememberedDevices } from "./lib/device-stores";
-import { identityFrom, mergeIdentity, sameDevice, storedIdentity, type DeviceIdentity } from "./lib/device-identity";
+import {
+  contradicts,
+  identityFrom,
+  mergeIdentity,
+  sameDevice,
+  storedIdentity,
+  type DeviceIdentity,
+} from "./lib/device-identity";
 import { YxcPushReceiver } from "./lib/yxc/push-receiver";
 import { registerUsedResource } from "./lib/used-resources";
 import { PushLiveness } from "./lib/yxc/push-liveness";
@@ -253,6 +260,8 @@ function objectStore(
     extendObject: (id, obj) => adapter.extendObject(id, obj),
     setForeignObject: (id, obj) => adapter.setForeignObject(id, obj),
     delObjectAsync: (id, options) => adapter.delObjectAsync(id, options),
+    getForeignObjectAsync: id => adapter.getForeignObjectAsync(id),
+    getForeignStateAsync: id => adapter.getForeignStateAsync(id),
     sendToAsync: (instance, command, message, options) =>
       adapter.sendToAsync(instance, command, message as ioBroker.MessagePayload, options),
     setTimeout: (callback, ms) => adapter.setTimeout(callback, ms),
@@ -263,36 +272,6 @@ function objectStore(
         ? { rows: Object.entries(listing).map(([id, value]) => ({ id, value })) }
         : adapter.getObjectListAsync(params);
     },
-  };
-}
-
-/**
- * The adapter as the fleet's move needs it.
- *
- * @param adapter the adapter
- * @returns the calls of a move
- */
-function moveStore(adapter: utils.AdapterInstance): DatapointMoveAdapter {
-  return {
-    namespace: adapter.namespace,
-    get log() {
-      return adapter.log;
-    },
-    getObjectListAsync: params => adapter.getObjectListAsync(params),
-    getForeignObjectAsync: id => adapter.getForeignObjectAsync(id),
-    getForeignObjectsAsync: (pattern: string, type: "enum" | "state") => adapter.getForeignObjectsAsync(pattern, type),
-    setForeignObject: (id, obj) => {
-      // Versions 3.0.0 to 3.4.0 kept the journal of a move without the namespace: taken as it stands it would put the
-      // device outside this instance and delete it here. Refused, the old tree stays and the id is decided afresh.
-      if (![`${adapter.namespace}.`, "enum.", "alias."].some(prefix => id.startsWith(prefix))) {
-        return Promise.reject(new Error(`${id} is no id of this instance`));
-      }
-      return adapter.setForeignObject(id, obj as unknown as ioBroker.SettableObject);
-    },
-    extendForeignObjectAsync: (id, part) => adapter.extendForeignObjectAsync(id, part),
-    getStateAsync: id => adapter.getStateAsync(id),
-    setState: (id, state) => adapter.setState(id, state as ioBroker.SettableState),
-    delForeignObjectAsync: id => adapter.delForeignObjectAsync(id),
   };
 }
 
@@ -480,8 +459,13 @@ class Yamaha extends utils.Adapter {
    * goes through it and reaches the database only when it changes something.
    */
   private readonly known = new KnownObjects(objectStore(this, () => this.startListing));
-  /** The calls a device's move to a new id makes. */
-  private readonly mover = moveStore(this);
+  /**
+   * The ids of every move this start could not complete — the old one, the target, a place in between. The next start puts
+   * the device together again: until then no device is made, moved or deleted under one of them.
+   */
+  private readonly openMoves = this.perDevice.set();
+  /** Of {@link openMoves}, the ids no device runs under: all but the old id of a device that still lives there. */
+  private readonly restingIds = this.perDevice.set();
   /** The start-up listing while the object store loads from it (see {@link known}). */
   private startListing: AdapterObjects | undefined;
   /** Whether {@link known} holds the start-up read of the tree — then a device object is read from there, never again. */
@@ -1418,6 +1402,10 @@ class Yamaha extends utils.Adapter {
    * @returns whether its object tree is gone
    */
   public async removeDevice(deviceId: string): Promise<boolean> {
+    if (this.openMoves.has(deviceId)) {
+      this.log.warn(`${deviceId}: its move to a new id is not complete — restart the instance, then delete it`);
+      return false;
+    }
     this.removed.add(deviceId);
     // A setup still writing the header would recreate what the delete below removes.
     await this.starting.get(deviceId)?.catch(() => undefined);
@@ -2096,7 +2084,10 @@ class Yamaha extends utils.Adapter {
     listing?: AdapterObjects,
   ): Promise<void> {
     const allObjects = listing ?? (await this.getAdapterObjectsAsync());
-    const existing = Object.keys(allObjects);
+    // What an open move left belongs to a device the next start puts together — no leftover.
+    const existing = Object.keys(allObjects).filter(
+      full => !this.openMoves.has(stripNamespace(full, this.namespace).split(".")[0]),
+    );
     // Only the DELETION widens to the remembered ids. The pass below stays on the running set on
     // purpose: an idle device is not being written to at all this run, so a switched-off group has
     // no business reaching into its tree.
@@ -2728,7 +2719,19 @@ class Yamaha extends utils.Adapter {
    * @returns the entered and the found devices
    */
   private async readDeviceLists(): Promise<DeviceLists> {
-    return deviceListsOf(await this.getDevicesAsync(), this.namespace);
+    return this.listsOf(await this.getDevicesAsync());
+  }
+
+  /**
+   * The device list of objects already read — without the ids an open move leaves alone ({@link restingIds}).
+   *
+   * @param objects the device objects, or every object of the namespace
+   * @returns the entered and the found devices
+   */
+  private listsOf(objects: Iterable<ioBroker.Object>): DeviceLists {
+    const { entered, found } = deviceListsOf(objects, this.namespace);
+    const runs = ({ id }: { id: string }): boolean => !this.restingIds.has(id);
+    return { entered: entered.filter(runs), found: found.filter(runs) };
   }
 
   /**
@@ -3071,7 +3074,7 @@ class Yamaha extends utils.Adapter {
     } catch {
       return false; // an empty list is no proof that every device took the switch down
     }
-    const lists = deviceListsOf(objects, this.namespace);
+    const lists = this.listsOf(objects);
     // A device the user deleted takes nothing down — its tree goes with the start cleanup (review 2026-10-05, A31).
     const found = rememberedDevices({ ...(await this.stores.read()), discovered: lists.found });
     const known = new Set([...lists.entered, ...found].map(device => device.id));
@@ -3100,16 +3103,18 @@ class Yamaha extends utils.Adapter {
    * `native.nextId`) and moves at the next start; one whose decision says a move is due is moved here.
    *
    * The move itself is the fleet's (`moveDatapoints`): journal, copy, values, then the delete with rooms, functions and
-   * aliases carried; a move an earlier start left unfinished runs again, by its decision or by its journal (`resumeMoves`). The device object carries the
-   * device's place in the list (`native.entered`/`native.found`) along, and until its copy is settled
-   * ({@link finishMove}) the device list reads the device under its old id only (`deviceListsOf`).
+   * aliases carried. A move an earlier start left unfinished comes first ({@link resumeOpenMoves}), before the tree is
+   * read. The device object carries the device's place in the list (`native.entered`/`native.found`) along, and while
+   * the old one stands the device list reads the device under its old id only (`deviceListsOf`).
    *
-   * @returns the object listing it read when nothing moved (the datapoint snapshot reuses it)
+   * @returns the object listing it read when nothing moved (the datapoint snapshot reuses it); rejects when the open
+   *   moves cannot be read — the start fails then, nothing may run beside them
    */
   private async migrateDeviceIds(): Promise<{ listing?: AdapterObjects }> {
+    await this.resumeOpenMoves();
     try {
       const listing = await this.getAdapterObjectsAsync();
-      const lists = deviceListsOf(Object.values(listing), this.namespace);
+      const lists = this.listsOf(Object.values(listing));
       // A device the user deleted is not moved — its tree goes with the start cleanup (review 2026-10-05, A31).
       const discovered = rememberedDevices({ ...(await this.stores.read()), discovered: lists.found });
       const profiles = this.readProfiles();
@@ -3125,10 +3130,13 @@ class Yamaha extends utils.Adapter {
           devices.set(id, obj);
         }
       }
-      const taken = new Set([...devices.keys(), ...known]);
+      const taken = new Set([...devices.keys(), ...known, ...this.openMoves]);
       const moves: Array<{ from: string; to: string }> = [];
       const candidates: Array<{ id: string; model?: string; identity?: DeviceIdentity }> = [];
       for (const [id, obj] of [...devices].sort(([a], [b]) => a.localeCompare(b))) {
+        if (this.openMoves.has(id)) {
+          continue;
+        }
         const native = (obj.native ?? {}) as Record<string, unknown>;
         // Decided at its first contact (decideId, one decision at a time — no two devices hold the same one).
         const next = nextIdOf(native);
@@ -3177,30 +3185,24 @@ class Yamaha extends utils.Adapter {
           if (nextIdOf(devices.get(from)?.native) !== to) {
             await this.extendObject(from, { native: { nextId: to } });
           }
-          const { objects, enums, series } = await moveDatapoints(
-            this.mover,
-            `${prefix}${from}`,
-            `${prefix}${to}`,
-            errText,
-            ids => this.finishMove(ids),
-          );
-          this.log.info(
-            `${from}: device id is now ${to} — moved ${objects} object(s)` +
-              `${enums > 0 ? ` with ${enums} room/function entr${enums === 1 ? "y" : "ies"}` : ""}` +
-              `${series > 0 ? `; ${series} recording(s) keep their history` : ""}`,
-          );
+          const { blocked } = await moveDatapoints(this, `${prefix}${from}`, `${prefix}${to}`, errText, {
+            remove: ids => this.finishMove(ids),
+          });
+          if (blocked) {
+            // The device lives on under its old id (the move's warning names what holds the target); with the decision
+            // gone its next contact decides anew.
+            await this.extendObject(from, { native: { nextId: null } });
+          }
         } catch (e) {
-          // The journal stays: the next start tries again, and this run keeps the device where it was.
+          // The journal stays: the next start goes on, and this run keeps the device where it was.
           this.log.warn(`${from}: could not move to ${to} (${errText(e)}) — tried again on the next start`);
+          this.leaveOpen([from, to], true);
         }
       }
-      // Whatever an earlier start left unfinished and no decision above took up again.
-      const resumed = await resumeMoves(this.mover, errText, ids => this.finishMove(ids));
-      if (moves.length === 0 && resumed.size === 0) {
+      if (moves.length === 0) {
         // Nothing moved: the tree is still what was read — the datapoint snapshot takes this listing.
         return { listing };
       }
-      return {};
     } catch (e) {
       this.log.error(`moving the device ids failed (${errText(e)}) — the devices run under their current ids`);
     }
@@ -3208,14 +3210,101 @@ class Yamaha extends utils.Adapter {
   }
 
   /**
-   * The delete of a device's move, called by the fleet's move once every object and value stands under the new id: first
-   * the new device object is settled ({@link settledDevice} — from here on the device list reads the new id) and the
-   * profile handed on, then the old ids go, the deepest first and the device object with its journal last.
+   * Complete the moves an earlier start left unfinished, and remember the ones that stay open ({@link openMoves}).
+   */
+  private async resumeOpenMoves(): Promise<void> {
+    await this.dropForeignJournals();
+    const resumed = await resumeMoves(this, errText, { remove: ids => this.finishMove(ids) });
+    for (const [from, move] of resumed) {
+      if (move.open) {
+        this.leaveOpen(
+          move.ids.map(id => stripNamespace(id, this.namespace)),
+          move.atOldId,
+        );
+      } else {
+        // Stopped between the delete and the settling: the device object still names its old id.
+        await this.settleMoved(stripNamespace(from, this.namespace));
+      }
+    }
+  }
+
+  /**
+   * Take the journal off a device whose target is ANOTHER device: 3.0.0 to 3.4.0 could write one for an id a second
+   * receiver of the model held, and the fleet's move, which completes every journal of those versions, would make the two
+   * one. Two devices are two places in the list at different addresses, or two identities that contradict; the same
+   * serial or MAC is one device wherever it stands. The device keeps its id, its next contact decides anew.
+   */
+  private async dropForeignJournals(): Promise<void> {
+    const objects = new Map(
+      Object.entries(await this.getForeignObjectsAsync(`${this.namespace}.*`, "device")).map(
+        ([fullId, obj]) => [stripNamespace(fullId, this.namespace), obj] as const,
+      ),
+    );
+    const { entered, found } = deviceListsOf(objects.values(), this.namespace);
+    const profiles = this.readProfiles();
+    const addressesOf = (id: string): string[] =>
+      [...entered, ...found].filter(device => device.id === id).map(({ ip }) => ip);
+    const identityOf = (id: string): DeviceIdentity | undefined =>
+      identityOfDeviceObject(
+        objects.get(id)?.native as Record<string, unknown> | undefined,
+        found.find(device => device.id === id)?.identity,
+        profileText(profiles, id),
+      );
+    for (const [id, obj] of objects) {
+      const journal = (obj.native as { movingTo?: unknown } | undefined)?.movingTo;
+      const target =
+        typeof journal === "string" ? stripNamespace(journalTarget(this.namespace, journal), this.namespace) : "";
+      const there = objects.get(target);
+      const begun = (there?.native as { movedCarry?: { from?: unknown } } | undefined)?.movedCarry?.from;
+      if (target === id || !there || begun === obj._id) {
+        continue; // nobody there, or the copy the move itself began
+      }
+      const [mine, theirs] = [identityOf(id), identityOf(target)];
+      const [here, yonder] = [addressesOf(id), addressesOf(target)];
+      const apart = here.length > 0 && yonder.length > 0 && !here.some(ip => yonder.includes(ip));
+      if (contradicts(mine, theirs) || (apart && !sameDevice(mine, theirs))) {
+        await this.extendObject(id, { native: { movingTo: null } });
+        this.log.debug(`${id}: ${target} is another device — the move an earlier version began there is dropped`);
+      }
+    }
+  }
+
+  /**
+   * Remember a move that stays open in this run.
+   *
+   * @param ids every id the device can stand under, its old one first
+   * @param atOldId whether the device still lives under its old id and goes on there
+   */
+  private leaveOpen(ids: readonly string[], atOldId: boolean): void {
+    for (const id of ids) {
+      this.openMoves.add(id);
+    }
+    for (const id of atOldId ? ids.slice(1) : ids) {
+      this.restingIds.add(id);
+    }
+  }
+
+  /**
+   * The delete of a device's move, called by the fleet's move once every object and value stands under the new id: the
+   * old ids go, the deepest first and the device object with its journal last, then the new device object is settled. A
+   * delete that fails leaves the device at its old id, and its profile with it.
    *
    * @param ids the old full ids, the device object last
    */
   private async finishMove(ids: readonly string[]): Promise<void> {
-    const from = stripNamespace(ids[ids.length - 1], this.namespace);
+    for (const id of ids) {
+      this.stateMirror.deleted(stripNamespace(id, this.namespace), false);
+      await this.known.deleteMoved(id);
+    }
+    await this.settleMoved(stripNamespace(ids[ids.length - 1], this.namespace));
+  }
+
+  /**
+   * Settle the device object a move wrote ({@link settledDevice}) and hand the device's profile on to its new id.
+   *
+   * @param from the old device id
+   */
+  private async settleMoved(from: string): Promise<void> {
     for (const obj of await this.getDevicesAsync()) {
       const to = stripNamespace(obj._id, this.namespace);
       const settled = to === from ? undefined : settledDevice(obj, from, to);
@@ -3224,10 +3313,6 @@ class Yamaha extends utils.Adapter {
         this.handOnProfile(from, to);
         break;
       }
-    }
-    for (const id of ids) {
-      this.stateMirror.deleted(stripNamespace(id, this.namespace), false);
-      await this.known.deleteMoved(id);
     }
     // What the adapter learned about the device under its old id goes with it.
     this.handOnProfile(from);
@@ -3276,10 +3361,15 @@ class Yamaha extends utils.Adapter {
    */
   private async idsTakenForNewDevice(): Promise<Set<string>> {
     const objects = await this.getDevicesAsync();
-    const lists = deviceListsOf(objects, this.namespace);
+    const lists = this.listsOf(objects);
     const found = rememberedDevices({ ...(await this.stores.read()), discovered: lists.found });
     const claimed = objects.map(obj => nextIdOf(obj.native)).filter(id => id !== undefined);
-    return new Set([...[...lists.entered, ...found].map(({ id }) => id), ...this.deviceRecords.keys(), ...claimed]);
+    return new Set([
+      ...[...lists.entered, ...found].map(({ id }) => id),
+      ...this.deviceRecords.keys(),
+      ...claimed,
+      ...this.openMoves,
+    ]);
   }
 
   /**
@@ -3299,7 +3389,12 @@ class Yamaha extends utils.Adapter {
    * @param deviceId the device that just connected
    */
   private async decideId(deviceId: string): Promise<void> {
-    if (this.idDecided.has(deviceId) || this.idChecked.has(deviceId) || this.unloading) {
+    if (
+      this.idDecided.has(deviceId) ||
+      this.idChecked.has(deviceId) ||
+      this.openMoves.has(deviceId) ||
+      this.unloading
+    ) {
       return;
     }
     try {
@@ -3321,6 +3416,7 @@ class Yamaha extends utils.Adapter {
           ...this.deviceRecords.keys(),
           ...Object.keys(objects).map(id => stripNamespace(id, this.namespace)),
           ...claimed,
+          ...this.openMoves,
         ].filter(id => id !== deviceId),
       );
       const target = serialId(model, identity, others) ?? modelId(model, others);

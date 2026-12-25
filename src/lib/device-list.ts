@@ -1,5 +1,5 @@
 import { identityFrom, storedIdentity, type StoredIdentity } from "./device-identity";
-import { ID_SCHEME, RESERVED_DEVICE_IDS } from "./device-id";
+import { RESERVED_DEVICE_IDS } from "./device-id";
 import type { DeviceServices } from "./discovery";
 import { nextIdOf } from "./lifecycle/device-move";
 import type { DeviceRow } from "./pure-helpers";
@@ -55,9 +55,9 @@ interface ListedObject {
 }
 
 /**
- * Read the device list off the device objects. A device in the middle of an id move (`native.nextId`, see
- * `migrateDeviceIds`) is listed once: under its new id when the copy there is whole (the mark `native.idScheme`), under
- * its old id otherwise — a process that ended between the copy and the delete must not run the receiver twice.
+ * Read the device list off the device objects. A device in the middle of an id move is listed once, under its old id: the
+ * copy the fleet's move began (`native.movedCarry` names the old id, whose decision `native.nextId` still goes there)
+ * is no second receiver. Whatever else lives at a target is a device of its own.
  *
  * @param objects the adapter's device objects (`getDevicesAsync`, or every object of the namespace)
  * @param namespace the adapter namespace (e.g. `yamaha.0`)
@@ -75,17 +75,13 @@ export function deviceListsOf(objects: Iterable<ListedObject | null | undefined>
     }
     devices.set(id, isRecord(obj.native) ? obj.native : {});
   }
-  const skipped = new Set<string>();
-  for (const [id, native] of devices) {
-    const target = nextIdOf(native);
-    if (target === undefined || target === id) {
-      continue;
-    }
-    skipped.add(devices.get(target)?.idScheme === ID_SCHEME ? id : target);
-  }
+  const isCopy = (id: string, native: Record<string, unknown>): boolean => {
+    const from = isRecord(native.movedCarry) ? native.movedCarry.from : undefined;
+    return typeof from === "string" && nextIdOf(devices.get(from.slice(namespace.length + 1))) === id;
+  };
   const lists: DeviceLists = { entered: [], found: [] };
   for (const [id, native] of devices) {
-    if (skipped.has(id)) {
+    if (isCopy(id, native)) {
       continue;
     }
     const entered = enteredOf(native.entered);
