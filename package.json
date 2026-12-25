@@ -62,7 +62,7 @@
     "@types/iobroker": "npm:@iobroker/types@^8.0.2",
     "@types/node": "^22",
     "@vitest/coverage-v8": "^5.1.2",
-    "iobroker-adapter-checks": "^0.44.0",
+    "iobroker-adapter-checks": "^0.44.2",
     "rimraf": "^6.1.6",
     "typescript": "~6.0.3",
     "vitest": "^5.1.2"
