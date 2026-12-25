@@ -62,6 +62,19 @@ function counted(base: string, taken: ReadonlySet<string>): string {
 }
 
 /**
+ * Whether an id is what a model or a name gives, itself or counted on (`rx-v473`, `rx-v473-2`): such an id says what the
+ * device is, not which one of several.
+ *
+ * @param id the device id
+ * @param raw the model or the name
+ * @returns whether the id comes from it
+ */
+export function comesFrom(id: string, raw: string | undefined): boolean {
+  const base = idSegment(raw ?? "");
+  return base !== "" && id.startsWith(base) && /^(-\d+)?$/.test(id.slice(base.length));
+}
+
+/**
  * The id of a device that tells its model and serial: the model and the last four characters of
  * the serial (`wx-030-2b3c`). Short, the same for every generation (MusicCast, the XML receivers
  * and the network search all report the serial), and unique: two devices of one model differ in

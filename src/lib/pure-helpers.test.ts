@@ -437,6 +437,89 @@ describe("mergeDiscovered by identity", () => {
   });
 });
 
+// 2026-12-25: receivers without serial and MAC advertise their model as their name. The name pointed every one of them at
+// the first record, so the second one's address went into it — both records stood at one address.
+describe("mergeDiscovered: receivers of one model without an identity", () => {
+  const model = "RX-V473";
+  const known = [
+    { id: "rx-v473", ip: "192.168.1.51", model },
+    { id: "rx-v473-2", ip: "192.168.1.60", model },
+  ];
+  const at = (ip: string, name = model): { ip: string; name: string; model: string } => ({ ip, name, model });
+  const places = (records: Array<{ id: string; ip: string }>): string[][] => records.map(({ id, ip }) => [id, ip]);
+
+  test("each keeps its own address, whoever answers and in whatever order", () => {
+    for (const found of [
+      [at("192.168.1.51"), at("192.168.1.60")],
+      [at("192.168.1.60"), at("192.168.1.51")],
+      [at("192.168.1.60")],
+      [at("192.168.1.51")],
+    ]) {
+      const collisions: string[] = [];
+      const merged = mergeDiscovered(known, found, dropped => collisions.push(dropped));
+      expect(places(merged)).toEqual([
+        ["rx-v473", "192.168.1.51"],
+        ["rx-v473-2", "192.168.1.60"],
+      ]);
+      expect(collisions).toEqual([]);
+    }
+  });
+
+  test("the same for records that do not carry their model — the counted id says whose twin they are", () => {
+    const bare = known.map(({ id, ip }) => ({ id, ip }));
+    expect(places(mergeDiscovered(bare, [at("192.168.1.60")]))).toEqual(places(known));
+    // A record of the 2.x rule and one of today's, both of one name.
+    const named = [
+      { id: "Living", ip: "192.168.1.51" },
+      { id: "living", ip: "192.168.1.60" },
+    ];
+    expect(places(mergeDiscovered(named, [{ ip: "192.168.1.60", name: "Living" }]))).toEqual(places(named));
+  });
+
+  test("a receiver with a name of its own at the address of a record of its model is that record", () => {
+    const collisions: string[] = [];
+    const services = { yxc: false, xml: true };
+    const merged = mergeDiscovered(known, [{ ...at("192.168.1.60", "Bad"), services }], dropped =>
+      collisions.push(dropped),
+    );
+    expect(merged[1]).toEqual({ id: "rx-v473-2", ip: "192.168.1.60", model, services });
+    expect(collisions).toEqual([]);
+  });
+
+  test("two receivers whose names tell them apart follow their names when the router swaps their addresses", () => {
+    const named = [
+      { id: "Bad", ip: "192.168.1.51", model },
+      { id: "Flur", ip: "192.168.1.60", model },
+    ];
+    expect(places(mergeDiscovered(named, [at("192.168.1.60", "Bad"), at("192.168.1.51", "Flur")]))).toEqual([
+      ["Bad", "192.168.1.60"],
+      ["Flur", "192.168.1.51"],
+    ]);
+  });
+
+  test("another model at the address is not that record", () => {
+    const collisions: string[] = [];
+    const merged = mergeDiscovered(known, [{ ip: "192.168.1.60", name: "Büro", model: "WX-030" }], dropped =>
+      collisions.push(dropped),
+    );
+    expect(merged[1]).toEqual(known[1]);
+    expect(collisions).toEqual(["Büro"]);
+  });
+
+  test("a receiver at a new address takes no record another one just answered for", () => {
+    const merged = mergeDiscovered(known, [at("192.168.1.51"), at("192.168.1.70")]);
+    expect(places(merged)).toEqual([
+      ["rx-v473", "192.168.1.51"],
+      ["rx-v473-2", "192.168.1.60"],
+      ["rx-v473-3", "192.168.1.70"],
+    ]);
+  });
+
+  test("alone at a new address it is still found by its name", () => {
+    expect(places(mergeDiscovered([known[0]], [at("192.168.1.70")]))).toEqual([["rx-v473", "192.168.1.70"]]);
+  });
+});
+
 describe("parseDevices — migrated rows", () => {
   test("a row whose name is an IP address is a migrated one — only the 0.5.4 migration writes that", () => {
     expect(parseDevices([{ name: "192.168.1.10", ip: "192.168.1.10" }])).toEqual([

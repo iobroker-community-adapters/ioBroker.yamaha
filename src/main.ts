@@ -472,8 +472,8 @@ class Yamaha extends utils.Adapter {
   private readonly idDecided = this.perDevice.set();
   /** The devices whose id was already judged in this run — once per process is enough. */
   private readonly idChecked = this.perDevice.set();
-  /** The id decisions of this run, one after the other — see checkIdDecision. */
-  private idDecisions: Promise<void> = Promise.resolve();
+  /** The steps of this run that give a device its id, one after the other — see inIdOrder. */
+  private idDecisions: Promise<unknown> = Promise.resolve();
   /**
    * The adapter's own object tree, read once at start (fleet master `known-objects.ts`): every object write
    * goes through it and reaches the database only when it changes something.
@@ -524,7 +524,7 @@ class Yamaha extends utils.Adapter {
     this.storeOwner ??= deviceStoresOf(this, {
       read: async () => (await this.readDeviceLists()).found,
       put: record => this.putFound(record),
-      drop: id => this.dropFound(id),
+      drop: id => this.dropFromList(id, "found"),
     });
     return this.storeOwner;
   }
@@ -1448,6 +1448,11 @@ class Yamaha extends utils.Adapter {
     let gone = true;
     try {
       await this.deleteObject(deviceId, true);
+      // The user's deletion options may keep the device object above a recording: a device typed by hand is off the list
+      // all the same, or the next start would run it again (Y-13). A found one is held back by its exclusion.
+      if (this.known.get(deviceId)) {
+        await this.dropFromList(deviceId, "entered");
+      }
       // A datapoint the user's deletion options keep stays — the removal names it in its own line.
       const removed = Math.max(0, before - (await this.countDatapoints(deviceId)));
       this.log.info(`${deviceId}: device deleted — removed ${removed} datapoint(s)`);
@@ -2878,19 +2883,20 @@ class Yamaha extends utils.Adapter {
   }
 
   /**
-   * Take the found entry off a device object — the object and its tree stay; the start cleanup decides on them.
+   * Take a device object's place in the list off — the object and its tree stay; the start cleanup decides on them.
    *
    * @param deviceId the device's id
+   * @param entry which entry goes
    * @returns the write
    */
-  private dropFound(deviceId: string): Promise<void> {
+  private dropFromList(deviceId: string, entry: "found" | "entered"): Promise<void> {
     return this.chainDeviceWrite(deviceId, async () => {
       const stored = (await this.getObjectAsync(deviceId)) as ioBroker.DeviceObject | null | undefined;
       const native = stored?.native as Record<string, unknown> | undefined;
-      if (!stored || !native || native.found === undefined) {
+      if (!stored || !native || native[entry] === undefined) {
         return;
       }
-      const { found: _found, ...rest } = native;
+      const { [entry]: _entry, ...rest } = native;
       await this.known.replace(`${this.namespace}.${deviceId}`, { ...stored, native: rest });
     });
   }
@@ -3243,9 +3249,47 @@ class Yamaha extends utils.Adapter {
     // One decision at a time: two devices of one model without a serial connect in parallel, and two
     // decisions that both read before either wrote gave both the same journal target — the second
     // move then found the copy "complete", copied nothing and deleted its own tree (audit 2026-09-29, A24).
-    const run = this.idDecisions.then(() => this.decideId(deviceId));
-    this.idDecisions = run;
-    return run;
+    return this.inIdOrder(() => this.decideId(deviceId));
+  }
+
+  /**
+   * Run one step that gives a device its id — a decision, a search's finds, an add by hand — behind the one in flight:
+   * each reads the ids in use and writes its own before the next one reads. Such a step may wait for the stores and for
+   * a device object's write, never for a merge ({@link serializedMerge}): a merge waits for it.
+   *
+   * @param run the step
+   * @returns what the step returns
+   */
+  private inIdOrder<T>(run: () => Promise<T>): Promise<T> {
+    const next = this.idDecisions.then(run, run);
+    this.idDecisions = next.catch(() => undefined);
+    return next;
+  }
+
+  /**
+   * The ids a NEW device may not get: those of the entered, the found and the running devices, and every id a device's
+   * decision claims for its move at the next start (`native.nextId`). Not every device object: the one of a deleted
+   * device stays while a recording below it is kept, and the same device admitted again gets its old id back.
+   *
+   * @returns the ids; rejects when the device objects cannot be read
+   */
+  private async idsTakenForNewDevice(): Promise<Set<string>> {
+    const objects = await this.getDevicesAsync();
+    const lists = deviceListsOf(objects, this.namespace);
+    const found = rememberedDevices({ ...(await this.stores.read()), discovered: lists.found });
+    const claimed = objects.map(obj => nextIdOf(obj.native)).filter(id => id !== undefined);
+    return new Set([...[...lists.entered, ...found].map(({ id }) => id), ...this.deviceRecords.keys(), ...claimed]);
+  }
+
+  /**
+   * Give a new device its id: the step gets the ids it may not take, and writes the device before it ends (see
+   * {@link inIdOrder}).
+   *
+   * @param assign decides the id and writes the device
+   * @returns what the step returns
+   */
+  public assignDeviceId<T>(assign: (taken: ReadonlySet<string>) => Promise<T>): Promise<T> {
+    return this.inIdOrder(async () => assign(await this.idsTakenForNewDevice()));
   }
 
   /**
@@ -3745,75 +3789,89 @@ class Yamaha extends utils.Adapter {
     // delete in the device manager can no longer fall between this read and this write and come back with it (review
     // 2026-10-05, A31). The owner writes nothing unchanged (a search repeats every five minutes while a device is off)
     // and nothing over a file it could not read (A2).
-    await this.stores.update(now => {
-      // What this run already runs from a search is remembered too, also while the store cannot be read or after a write
-      // failed — otherwise the next search gave the running device a second id: a second tree at the same address.
-      const runningFound = running
-        .filter(record => record.source === "discovered" && !now.discovered.some(known => known.id === record.id))
-        .map(({ source: _source, ...record }) => record);
-      const known = [...now.discovered, ...runningFound];
-      const merged = mergeDiscovered(
-        known,
-        [...found],
-        (dropped, takenId) =>
-          this.warnSearchOnce(
-            `collision|${dropped}|${takenId}`,
-            `discovered device "${dropped}" skipped — its address belongs to device "${takenId}"`,
-          ),
-        // A new find never takes an id an entered or a running device holds.
-        new Set([...manualIds, ...this.deviceRecords.keys()]),
-      );
-      // While an exclusion list cannot be read, a find the store does not remember yet may be a device the user deleted
-      // — nothing new is taken until the list reads again (review 2026-10-05, A28).
-      const exclusionsRead = !now.unreadable.has("excluded") && !now.unreadable.has("ignored");
-      kept = merged.filter(device => {
-        const legacyId = legacyIdAt.get(device.ip);
-        if (
-          this.removed.has(device.id) ||
-          isExcluded(now.ignored, now.excluded, device) ||
-          (legacyId !== undefined && legacyId !== device.id && now.ignored.includes(legacyId)) ||
-          manualIds.has(device.id) ||
-          manualIps.has(device.ip)
-        ) {
-          return false;
-        }
-        const twin = running.find(
-          record => record.source !== "discovered" && sameDevice(record.identity, device.identity),
+    // A find at an entered device's address that tells no identity is that device: by its name it would pass for a found
+    // twin of the same model and take that one's record along when it is sorted out below.
+    const strangers = found.filter(find => find.identity !== undefined || !manualIps.has(find.ip));
+    const absorb = (taken: ReadonlySet<string>): Promise<unknown> =>
+      this.stores.update(now => {
+        // What this run already runs from a search is remembered too, also while the store cannot be read or after a write
+        // failed — otherwise the next search gave the running device a second id: a second tree at the same address.
+        const runningFound = running
+          .filter(record => record.source === "discovered" && !now.discovered.some(known => known.id === record.id))
+          .map(({ source: _source, ...record }) => record);
+        const known = [...now.discovered, ...runningFound];
+        const merged = mergeDiscovered(
+          known,
+          strangers,
+          (dropped, takenId) =>
+            this.warnSearchOnce(
+              `collision|${dropped}|${takenId}`,
+              `discovered device "${dropped}" skipped — its address belongs to device "${takenId}"`,
+            ),
+          taken,
         );
-        if (twin) {
-          if (at(twin, device.ip)) {
+        // While an exclusion list cannot be read, a find the store does not remember yet may be a device the user deleted
+        // — nothing new is taken until the list reads again (review 2026-10-05, A28).
+        const exclusionsRead = !now.unreadable.has("excluded") && !now.unreadable.has("ignored");
+        kept = merged.filter(device => {
+          const legacyId = legacyIdAt.get(device.ip);
+          if (
+            this.removed.has(device.id) ||
+            isExcluded(now.ignored, now.excluded, device) ||
+            (legacyId !== undefined && legacyId !== device.id && now.ignored.includes(legacyId)) ||
+            manualIds.has(device.id) ||
+            manualIps.has(device.ip)
+          ) {
             return false;
           }
-          if (twin.source === "migrated") {
-            moved.push({
-              ...twin,
-              ip: device.ip,
-              identity: mergeIdentity(twin.identity, device.identity),
-              services: device.services,
-            });
+          const twin = running.find(
+            record => record.source !== "discovered" && sameDevice(record.identity, device.identity),
+          );
+          if (twin) {
+            if (at(twin, device.ip)) {
+              return false;
+            }
+            if (twin.source === "migrated") {
+              moved.push({
+                ...twin,
+                ip: device.ip,
+                identity: mergeIdentity(twin.identity, device.identity),
+                services: device.services,
+              });
+              return false;
+            }
+            if (this.warnedElsewhere.get(twin.id) !== device.ip) {
+              this.warnedElsewhere.set(twin.id, device.ip);
+              this.log.warn(
+                `${twin.id}: the device answers at ${device.ip} now, it was entered at ${twin.ip} — it stays at the typed address; edit the card to move it`,
+              );
+            }
             return false;
           }
-          if (this.warnedElsewhere.get(twin.id) !== device.ip) {
-            this.warnedElsewhere.set(twin.id, device.ip);
-            this.log.warn(
-              `${twin.id}: the device answers at ${device.ip} now, it was entered at ${twin.ip} — it stays at the typed address; edit the card to move it`,
-            );
+          if (!known.some(record => record.id === device.id)) {
+            const orphan = this.orphanOfModel(found.find(find => find.ip === device.ip)?.model);
+            if (orphan) {
+              moved.push({ ...orphan, ip: device.ip, identity: device.identity, services: device.services });
+              return false;
+            }
+            if (!exclusionsRead) {
+              return false;
+            }
           }
-          return false;
-        }
-        if (!known.some(record => record.id === device.id)) {
-          const orphan = this.orphanOfModel(found.find(find => find.ip === device.ip)?.model);
-          if (orphan) {
-            moved.push({ ...orphan, ip: device.ip, identity: device.identity, services: device.services });
-            return false;
-          }
-          if (!exclusionsRead) {
-            return false;
-          }
-        }
-        return true;
+          return true;
+        });
+        return { discovered: kept };
       });
-      return { discovered: kept };
+    await this.inIdOrder(async () => {
+      let taken: ReadonlySet<string>;
+      try {
+        taken = await this.idsTakenForNewDevice();
+      } catch (e) {
+        // A find runs also while the device objects cannot be read — it is only not remembered (see device-stores.ts).
+        this.log.debug(`the ids in use cannot be read (${errText(e)}) — the running devices count`);
+        taken = new Set([...manualIds, ...this.deviceRecords.keys()]);
+      }
+      await absorb(taken);
     });
     // Two finds that both claim ONE migrated device (a mixed identity, or two devices of the orphan's
     // model): moving it to either would rewrite its address on every search, alternating. Nothing

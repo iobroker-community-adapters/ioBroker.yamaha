@@ -101,6 +101,7 @@ an issue, attach the diagnostics report from the **Expert** tab of the instance 
 - (krobipd) Fixed: The question before deleting a device no longer says its history is lost, and the log counts only what was deleted
 - (krobipd) Improved: Every datapoint explains itself in the object tree
 - (krobipd) Improved: Your aliases follow when a device gets its new id
+- (krobipd) Fixed: Two receivers of the same model without a serial number stay two devices, each with its own address and values
 - (krobipd) Changed: A start that fails ends the instance with an error instead of leaving it running without function
 - (krobipd) Changed: The YNCA control port datapoint is removed
 - (krobipd) Changed: The admin's port check now sees the network interface chosen in the settings; the instance restarts once after the update

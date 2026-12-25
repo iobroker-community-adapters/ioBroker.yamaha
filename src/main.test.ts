@@ -263,6 +263,9 @@ vi.mock("@iobroker/adapter-core", () => {
 
 const mocks = vi.hoisted(() => ({
   attemptDevice: vi.fn(),
+  identifyDevice: vi.fn((_ip: string): Promise<{ model?: string; identity?: { serial?: string } }> =>
+    Promise.resolve({}),
+  ),
   discoverYamaha: vi.fn((_deps?: unknown) =>
     Promise.resolve(
       [] as Array<{
@@ -321,6 +324,8 @@ const mocks = vi.hoisted(() => ({
   listenerStart: undefined as (() => void) | undefined,
 }));
 vi.mock("./lib/attempt-device", () => ({ attemptDevice: mocks.attemptDevice }));
+// Who a device added by hand says it is — the network answers here, nothing by default.
+vi.mock("./lib/identify-device", () => ({ identifyDevice: mocks.identifyDevice }));
 vi.mock("./lib/discovery", () => ({ discoverYamaha: mocks.discoverYamaha, probeDescription: mocks.probeDescription }));
 vi.mock("./lib/ssdp-listener", () => ({
   SsdpListener: class {
@@ -6348,6 +6353,286 @@ describe("device ids since 3.0.0 — the one-time move", () => {
     );
     expect(marks).toEqual([]);
     expect(ctx.i.restart).not.toHaveBeenCalled();
+  });
+});
+
+// 2026-12-25: a receiver of an old model tells no serial — its id is its model, counted on. A move that is only announced
+// (`native.nextId`) claims its id too: a new device that took it was written over at the next start, and one of the two
+// receivers was gone.
+describe("two receivers of one model without a serial never become one", () => {
+  const model = "RX-V473";
+  const bad = { ip: "192.168.1.51", name: "Bad", model };
+  const twin = { ip: "192.168.1.52", name: model, model };
+
+  // The receiver "Bad" under its 2.x id, with a value and a recording.
+  function upgraded(discovery: string): Ctx {
+    mocks.found = [{ id: "Bad", ip: bad.ip }];
+    const ctx = setup({ entered: [], discovery });
+    ctx.i.objects.set("Bad", { type: "device", common: { name: "Bad" }, native: {} });
+    withValue(ctx, "Bad", 11);
+    return ctx;
+  }
+
+  // Give a device a recorded volume with a value.
+  function withValue(ctx: Ctx, id: string, val: number): void {
+    ctx.i.objects.set(`${id}.volume`, {
+      type: "state",
+      common: { name: "Volume", type: "number", custom: { "history.0": { enabled: true } } },
+      native: {},
+    });
+    ctx.i.states.set(`${id}.volume`, { val, ack: true });
+  }
+
+  // The next start with the same settings — the instance object of these tests carries none.
+  function restarted(ctx: Ctx): Ctx {
+    const next = nextStart(ctx);
+    next.i.config = { ...ctx.i.config };
+    next.i.rememberedModelOf = () => model;
+    return next;
+  }
+
+  // Every device of the list with its address and its volume.
+  function standing(ctx: Ctx): Array<[string, string, unknown]> {
+    const { entered, found } = listsOf(ctx.i);
+    return [...entered, ...found]
+      .map(({ id, ip }): [string, string, unknown] => [id, ip, ctx.i.states.get(`${id}.volume`)?.val])
+      .sort(([a], [b]) => a.localeCompare(b));
+  }
+
+  const bothStand = [
+    ["rx-v473", bad.ip, 11],
+    ["rx-v473-2", twin.ip, 22],
+  ];
+
+  function managerOf(ctx: Ctx): {
+    addDevice(context: unknown): Promise<unknown>;
+    deleteDevice(id: string): Promise<unknown>;
+  } {
+    return new YamahaDeviceManagement(ctx.i as never) as never;
+  }
+
+  const typed = (ip: string, name = ""): unknown => ({
+    showForm: () => Promise.resolve({ name, ip }),
+    showMessage: vi.fn(() => Promise.resolve()),
+  });
+
+  it("the search gives a new receiver no id an announced move claims — both stand after the next start", async () => {
+    const ctx = upgraded("auto");
+    ctx.i.rememberedModelOf = () => model;
+    await ctx.i.onReady();
+    await flush();
+    expect(ctx.i.objects.get("Bad")?.native).toMatchObject({ nextId: "rx-v473" });
+
+    mocks.discoverYamaha.mockResolvedValue([bad, twin]);
+    await ctx.i.discoverAdditionalDevices(ctx.i.pushReceiver);
+    await flush();
+    expect(foundOf(ctx.i).map(({ id, ip }) => [id, ip])).toEqual([
+      ["Bad", bad.ip],
+      ["rx-v473-2", twin.ip],
+    ]);
+    withValue(ctx, "rx-v473-2", 22);
+
+    const next = restarted(ctx);
+    await next.i.onReady();
+    await flush();
+    expect(standing(next)).toEqual(bothStand);
+  });
+
+  it("a receiver added by hand takes no id an announced move claims — both stand after the next start", async () => {
+    const ctx = upgraded("always");
+    ctx.i.rememberedModelOf = () => model;
+    await ctx.i.onReady();
+    await flush();
+    mocks.identifyDevice.mockResolvedValueOnce({ model });
+    await managerOf(ctx).addDevice(typed(twin.ip));
+    await flush();
+    expect(listsOf(ctx.i).entered).toEqual([{ id: "rx-v473-2", name: "rx-v473-2", ip: twin.ip }]);
+    withValue(ctx, "rx-v473-2", 22);
+
+    const next = restarted(ctx);
+    await next.i.onReady();
+    await flush();
+    expect(standing(next)).toEqual(bothStand);
+  });
+
+  // Holds one call of an adapter method back until released.
+  function held(ctx: Ctx, method: string, when: (...args: unknown[]) => boolean): () => void {
+    const target = ctx.i as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+    const real = target[method].bind(ctx.i);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => (release = resolve));
+    target[method] = async (...args) => {
+      if (when(...args)) {
+        await gate;
+      }
+      return real(...args);
+    };
+    return release;
+  }
+  const decides = (_id: unknown, patch: unknown): boolean =>
+    (patch as { native?: { nextId?: unknown } }).native?.nextId !== undefined;
+
+  // "Bad" tells its model now: its id decision starts.
+  function tellsModel(ctx: Ctx): void {
+    ctx.i.rememberedModelOf = () => model;
+    ctx.i.reportConnection("Bad", false);
+    ctx.i.reportConnection("Bad", true);
+  }
+
+  it("a search during an id decision waits for the claim it writes", async () => {
+    const ctx = upgraded("auto");
+    await ctx.i.onReady();
+    await flush();
+    const release = held(ctx, "writeDeviceObject", decides);
+    tellsModel(ctx);
+    await flush();
+    mocks.discoverYamaha.mockResolvedValue([bad, twin]);
+    const search = ctx.i.discoverAdditionalDevices(ctx.i.pushReceiver);
+    await flush();
+    release();
+    await search;
+    await flush();
+    expect(ctx.i.objects.get("Bad")?.native).toMatchObject({ nextId: "rx-v473" });
+    expect(foundOf(ctx.i).map(({ id }) => id)).toEqual(["Bad", "rx-v473-2"]);
+  });
+
+  it("an id decision during a search waits for the device it writes", async () => {
+    const ctx = upgraded("auto");
+    await ctx.i.onReady();
+    await flush();
+    const release = held(ctx, "putFound", record => (record as DeviceRecord).ip === twin.ip);
+    mocks.discoverYamaha.mockResolvedValue([bad, twin]);
+    const search = ctx.i.discoverAdditionalDevices(ctx.i.pushReceiver);
+    await flush();
+    tellsModel(ctx);
+    await flush();
+    release();
+    await search;
+    await flush();
+    expect(foundOf(ctx.i).map(({ id }) => id)).toEqual(["Bad", "rx-v473"]);
+    expect(ctx.i.objects.get("Bad")?.native).toMatchObject({ nextId: "rx-v473-2" });
+  });
+
+  it("adding by hand during an id decision waits for the claim it writes", async () => {
+    const ctx = upgraded("always");
+    await ctx.i.onReady();
+    await flush();
+    const release = held(ctx, "writeDeviceObject", decides);
+    tellsModel(ctx);
+    await flush();
+    mocks.identifyDevice.mockResolvedValueOnce({ model });
+    const added = managerOf(ctx).addDevice(typed(twin.ip));
+    await flush();
+    release();
+    await added;
+    expect(listsOf(ctx.i).entered.map(({ id }) => id)).toEqual(["rx-v473-2"]);
+  });
+
+  it("the search and an add at the same moment give two ids", async () => {
+    const ctx = setup({ entered: [], discovery: "always" });
+    await ctx.i.onReady();
+    await flush();
+    const release = held(ctx, "putFound", () => true);
+    mocks.discoverYamaha.mockResolvedValue([bad]);
+    const search = ctx.i.discoverAdditionalDevices(ctx.i.pushReceiver);
+    await flush();
+    mocks.identifyDevice.mockResolvedValueOnce({ model });
+    const added = managerOf(ctx).addDevice(typed(twin.ip));
+    await flush();
+    release();
+    await Promise.all([search, added]);
+    await flush();
+    expect(foundOf(ctx.i).map(({ id, ip }) => [id, ip])).toEqual([["rx-v473", bad.ip]]);
+    expect(listsOf(ctx.i).entered.map(({ id, ip }) => [id, ip])).toEqual([["rx-v473-2", twin.ip]]);
+  });
+
+  it("a find at the address of a receiver added by hand is not its twin that is switched off", async () => {
+    mocks.found = [{ id: "rx-v473", ip: bad.ip }];
+    const ctx = setup(
+      { entered: [{ id: "rx-v473-2", name: "rx-v473-2", ip: twin.ip }], discovery: "always" },
+      { failIds: ["rx-v473"] },
+    );
+    mocks.discoverYamaha.mockResolvedValue([twin]);
+    await ctx.i.onReady();
+    await flush();
+    expect(foundOf(ctx.i).map(({ id, ip }) => [id, ip])).toEqual([["rx-v473", bad.ip]]);
+    expect(listsOf(ctx.i).entered.map(({ id, ip }) => [id, ip])).toEqual([["rx-v473-2", twin.ip]]);
+  });
+
+  it("a journal of 3.0.0 to 3.4.0 beside a device that holds its target: both keep values and recordings", async () => {
+    // Those journals name the target without the namespace; the id is decided afresh, and the holder keeps its own.
+    mocks.found = [
+      { id: "Bad", ip: bad.ip },
+      { id: "rx-v473", ip: twin.ip },
+    ];
+    const ctx = setup({ entered: [] });
+    ctx.i.objects.set("Bad", { type: "device", common: { name: "Bad" }, native: { movingTo: "rx-v473" } });
+    ctx.i.objects.set("rx-v473", { type: "device", common: { name: "Flur" }, native: { idScheme: 3 } });
+    withValue(ctx, "Bad", 11);
+    withValue(ctx, "rx-v473", 22);
+    ctx.i.rememberedModelOf = () => model;
+    await ctx.i.onReady();
+    await flush();
+    const next = restarted(ctx);
+    await next.i.onReady();
+    await flush();
+    expect(standing(next)).toEqual([
+      ["rx-v473", twin.ip, 22],
+      ["rx-v473-2", bad.ip, 11],
+    ]);
+    for (const id of ["rx-v473", "rx-v473-2"]) {
+      expect(next.i.objects.get(`${id}.volume`)?.common).toMatchObject({ custom: { "history.0": { enabled: true } } });
+    }
+  });
+
+  // The device object of a deleted device stays while the user's deletion options keep a recording below it. It holds no
+  // id against that same device — counted, the device admitted again got a second tree.
+  describe("a deleted device whose recording stays gets its old id back", () => {
+    const v6a = { model: "RX-V6A", identity: { serial: "0E897553" } };
+
+    async function deleted(): Promise<Ctx> {
+      const ctx = setup({
+        entered: [{ id: "rx-v6a-7553", name: "rx-v6a-7553", ip: "192.168.1.20" }],
+        discovery: "always",
+        deleteRecordedStates: false,
+      });
+      withValue(ctx, "rx-v6a-7553", 33);
+      await ctx.i.onReady();
+      await flush();
+      await managerOf(ctx).deleteDevice("rx-v6a-7553");
+      await flush();
+      expect(ctx.i.objects.has("rx-v6a-7553.volume")).toBe(true);
+      expect(ctx.i.objects.get("rx-v6a-7553")?.type).toBe("device");
+      return ctx;
+    }
+
+    it("deleted, it is off the list although its object stays", async () => {
+      const ctx = await deleted();
+      expect(listsOf(ctx.i).entered).toEqual([]);
+      const next = nextStart(ctx);
+      next.i.config = { ...ctx.i.config };
+      await next.i.onReady();
+      await flush();
+      expect(next.calls).toEqual([]);
+      expect(next.i.objects.has("rx-v6a-7553.volume")).toBe(true);
+    });
+
+    it("found by the search again", async () => {
+      const ctx = await deleted();
+      mocks.discoveredStore.excluded = [];
+      mocks.discoverYamaha.mockResolvedValue([{ ip: "192.168.1.20", name: "Wohnzimmer", ...v6a }]);
+      ctx.i.rediscoverNow(["rx-v6a-7553"]);
+      await flush();
+      expect(foundOf(ctx.i).map(({ id }) => id)).toEqual(["rx-v6a-7553"]);
+    });
+
+    it("added by hand again", async () => {
+      const ctx = await deleted();
+      mocks.identifyDevice.mockResolvedValueOnce(v6a);
+      await managerOf(ctx).addDevice(typed("192.168.1.20"));
+      await flush();
+      expect(listsOf(ctx.i).entered.map(({ id }) => id)).toEqual(["rx-v6a-7553"]);
+    });
   });
 });
 

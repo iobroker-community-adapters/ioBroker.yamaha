@@ -125,7 +125,12 @@ durch `YNCA_CONNECTIONS`, M-SEARCH durch `SSDP_SENDS`.
 - **Die Geräteliste steht in den Geräteobjekten** (`native.entered` getippt, `native.found` gefunden, `lib/device-list.ts`); eine
   Änderung startet die Instanz nicht neu. `excluded.json`/`ignored.json` liegen im Datenordner; `discovered.json` liest nur die einmalige
   Übernahme. Solange sie nicht ganz gelang, wird kein Gerätebaum gelöscht.
+- **Eine neue Id entsteht in EINER Reihe** (`inIdOrder`: Entscheidung, Suche, Hinzufügen), sonst nehmen zwei baugleiche Geräte dieselbe.
+  Vergeben sind die Ids der eingetragenen, gefundenen und laufenden Geräte und jedes `nextId` (`idsTakenForNewDevice`), nicht jedes
+  Geräteobjekt: Das eines gelöschten Geräts bleibt mit einer Aufzeichnung stehen, und es soll seine alte Id zurückbekommen. In der
+  Reihe wird nie auf `serializedMerge` gewartet, denn der Abgleich wartet auf sie.
 - **Ein Gerät ist seine Seriennummer oder MAC** (`device-identity.ts`), nicht Name oder Adresse; Nummern aus lauter Nullen zählen nicht.
+  Meldet ein Receiver keine von beiden, entscheidet seine Adresse, wenn Modell oder Name dazu passen (`sitsAt`), erst dann der Name.
 - **Drei Herkünfte:** `manual` (getippte Adresse gilt, nur eine Warnung), `migrated` (Zeile aus 0.5.4) und `discovered` folgen dem
   Gerät. `absorbFinds` ist der eine Weg für jeden Fund; eine Suche läuft nie vor den getippten Geräten.
 - **Offline ist ein Zustand, keine Logzeile.** Reißt ein Protokoll ab, werden die anderen sofort gefragt (`verifyAlive`); ein reines

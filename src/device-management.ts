@@ -17,7 +17,7 @@ import { errText } from "./lib/err-text";
 import { isDottedQuad, LABEL_RANK, parseDevices, sanitizeId, unionDevices, type DeviceRow } from "./lib/pure-helpers";
 import { deviceIdFor } from "./lib/device-id";
 import { sameDevice } from "./lib/device-identity";
-import { identifyDevice } from "./lib/identify-device";
+import { identifyDevice, type DeviceSelfReport } from "./lib/identify-device";
 import { identityOfDeviceObject } from "./lib/lifecycle/capability-profile";
 import {
   buildDeviceForm,
@@ -37,6 +37,8 @@ export interface DeviceOwner {
   setVolumePercent(deviceId: string, on: boolean): Promise<void>;
   /** Forget the session's deletes of these ids and search the network now. */
   rediscoverNow(lifted: readonly string[]): void;
+  /** Run the step that gives a new device its id and writes it — with the ids it may not take, one step at a time. */
+  assignDeviceId<T>(assign: (taken: ReadonlySet<string>) => Promise<T>): Promise<T>;
   /** Merge into a device object through the adapter's one write chain per device. */
   writeDeviceObject(deviceId: string, patch: ioBroker.PartialObject): Promise<void>;
   /**
@@ -421,49 +423,72 @@ export class YamahaDeviceManagement extends DeviceManagement<AdapterInstance & D
       // A name that IS the address says nothing the address does not — it is no display name.
       const name = typedName === ip ? "" : typedName;
       const report = await identifyDevice(ip);
-      const found = rememberedDevices(await this.stores.read());
-      // The same receiver found by the search already runs — a second card would be a second tree.
-      if (found.some(record => sameDevice(record.identity, report.identity))) {
-        await context.showMessage(tName("duplicateDevice"));
+      // One step with every other one that gives a device its id: what it reads is still true when it writes.
+      const added = await this.adapter.assignDeviceId(taken =>
+        this.enterDevice({ ip, name, percent: data.volumeAsPercent === true }, report, taken),
+      );
+      if ("refused" in added) {
+        await context.showMessage(added.refused);
         return { refresh: true };
       }
-      const taken = new Set([...manual.map(entry => entry.id), ...found.map(record => record.id)]);
-      const id = deviceIdFor({ model: report.model, identity: report.identity, name, ip }, taken);
-      // The entry carries the id as its name: a typed device never reads as the 0.5.4 receiver (`parseDevices`).
-      const row: DeviceRow = { id, name: id, ip };
-      const clash = findClash(manual, row, -1, new Set(found.map(record => record.id)));
-      if (clash) {
-        await context.showMessage(clash);
-        return { refresh: true };
-      }
-      // Adding a device by hand undoes an earlier delete of the same device — otherwise the
-      // exclusion would silently outlive the decision that created it. By its id, and by the id
-      // 2.x gave the same name: a device deleted before 3.0.0 is on the list under that one. The
-      // same for the exclusion entries — by id, by address and by identity: the entry of a
-      // deleted manual device carries the address the user is typing again right now. A list that
-      // cannot be read is left as it is; the typed device runs whatever the lists say.
-      const lifted = new Set([id, ...(name !== "" ? [sanitizeId(name)] : [])]);
-      await this.stores.update(now => ({
-        ignored: now.ignored.filter(entry => !lifted.has(entry)),
-        excluded: now.excluded.filter(
-          entry => !lifted.has(entry.id) && entry.ip !== row.ip && !sameDevice(entry.identity, report.identity),
-        ),
-      }));
-      // Written down right away, so the device starts with the answer the user gave instead of
-      // inheriting whatever the instance-wide switch of 2.8.0 was left on.
-      await this.applyVolumePercent(id, data.volumeAsPercent === true);
-      if (name !== "") {
-        // The name the user typed is the display name from the start — the id no longer carries it.
-        await this.writeDevice(id, {
-          common: { name: typedName },
-          native: { label: typedName, labelRank: LABEL_RANK.user },
-        });
-      }
-      // Last: the entry puts the device on the list — the percent answer and the name stand by then.
-      await this.writeDevice(id, { native: { entered: { name: id, ip } } });
-      this.listChanged([id]);
+      this.listChanged([added.id]);
     }
     return { refresh: true };
+  }
+
+  /**
+   * Decide the id of a device added by hand and write it into its device object.
+   *
+   * @param typed what the user typed
+   * @param typed.ip its address
+   * @param typed.name its display name, empty for none
+   * @param typed.percent whether its volume reads 0–100 %
+   * @param report what the device told about itself
+   * @param taken the ids it may not get
+   * @returns its id, or why it was refused — nothing is written then
+   */
+  private async enterDevice(
+    typed: { ip: string; name: string; percent: boolean },
+    report: DeviceSelfReport,
+    taken: ReadonlySet<string>,
+  ): Promise<{ id: string } | { refused: ioBroker.StringOrTranslated }> {
+    const { ip, name } = typed;
+    const manual = (await this.lists()).entered;
+    const found = rememberedDevices(await this.stores.read());
+    // The same receiver found by the search already runs — a second card would be a second tree.
+    if (found.some(record => sameDevice(record.identity, report.identity))) {
+      return { refused: tName("duplicateDevice") };
+    }
+    const id = deviceIdFor({ model: report.model, identity: report.identity, name, ip }, taken);
+    // The entry carries the id as its name: a typed device never reads as the 0.5.4 receiver (`parseDevices`).
+    const row: DeviceRow = { id, name: id, ip };
+    const clash = findClash(manual, row, -1, new Set(found.map(record => record.id)));
+    if (clash) {
+      return { refused: clash };
+    }
+    // Adding a device by hand undoes an earlier delete of the same device — otherwise the
+    // exclusion would silently outlive the decision that created it. By its id, and by the id
+    // 2.x gave the same name: a device deleted before 3.0.0 is on the list under that one. The
+    // same for the exclusion entries — by id, by address and by identity: the entry of a
+    // deleted manual device carries the address the user is typing again right now. A list that
+    // cannot be read is left as it is; the typed device runs whatever the lists say.
+    const lifted = new Set([id, ...(name !== "" ? [sanitizeId(name)] : [])]);
+    await this.stores.update(now => ({
+      ignored: now.ignored.filter(entry => !lifted.has(entry)),
+      excluded: now.excluded.filter(
+        entry => !lifted.has(entry.id) && entry.ip !== row.ip && !sameDevice(entry.identity, report.identity),
+      ),
+    }));
+    // Written down right away, so the device starts with the answer the user gave instead of
+    // inheriting whatever the instance-wide switch of 2.8.0 was left on.
+    await this.applyVolumePercent(id, typed.percent);
+    if (name !== "") {
+      // The name the user typed is the display name from the start — the id no longer carries it.
+      await this.writeDevice(id, { common: { name }, native: { label: name, labelRank: LABEL_RANK.user } });
+    }
+    // Last: the entry puts the device on the list — the percent answer and the name stand by then.
+    await this.writeDevice(id, { native: { entered: { name: id, ip } } });
+    return { id };
   }
 
   /**

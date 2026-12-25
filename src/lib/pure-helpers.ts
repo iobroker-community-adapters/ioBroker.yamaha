@@ -2,7 +2,7 @@ import type { DeviceRecord } from "./types";
 import { ANY_ZONE_PREFIX } from "./catalog/zones";
 import type { DiscoveredDevice } from "./discovery";
 import { contradicts, mergeIdentity, sameDevice } from "./device-identity";
-import { deviceIdFor, idSegment, RESERVED_DEVICE_IDS } from "./device-id";
+import { comesFrom, deviceIdFor, idSegment, RESERVED_DEVICE_IDS } from "./device-id";
 import { isIPv4 } from "./network-interfaces";
 
 /** One row of the instance's device table (`native.devices`). */
@@ -182,8 +182,9 @@ export function unionDevices(manual: readonly DeviceRecord[], discovered: readon
  * object tree must survive.
  *
  * Identity is the device's serial/MAC when both sides carry one — that survives a rename AND a
- * new address — and otherwise the device ID (derived from the friendly name it advertises, or
- * from its address when it advertises none). NOT its address: keyed by address, a receiver that
+ * new address. A find that carries neither is the record at its address when the two fit
+ * ({@link sitsAt}), and otherwise the one of its device ID (derived from the friendly name it advertises, or
+ * from its address when it advertises none). NOT the address alone: keyed by address, a receiver that
  * moved to a new address by DHCP was lost for good — the remembered record kept the old
  * address, the same receiver found at the new one produced the same id, and the id clash
  * dropped it. It stayed offline with no way back, because the id is what the whole object
@@ -225,6 +226,8 @@ export function mergeDiscovered(
   // not to whichever same-named device sorted first (review 2026-10-05, A33).
   const knownIps = new Set([...byId.values()].map(record => record.ip));
   const atKnown = (device: DiscoveredDevice): number => (knownIps.has(device.ip) ? 0 : 1);
+  // The records a find of this search already answered for: a second receiver of the same name is another one.
+  const answered = new Set<DeviceRecord>();
   const ordered = [...found].sort((a, b) => atKnown(a) - atKnown(b) || sortKey(a).localeCompare(sortKey(b)));
   for (const device of ordered) {
     const label = device.name || device.ip;
@@ -241,8 +244,12 @@ export function mergeDiscovered(
       byName !== undefined &&
       !contradicts(byName.identity, device.identity) &&
       (byName.identity === undefined || device.identity !== undefined);
-    const remembered = twin ?? (nameMatches ? byName : undefined);
+    const ipOwner = [...byId.values()].find(record => record.ip === device.ip);
+    const atOwnAddress = ipOwner && sitsAt(ipOwner, device, byName) ? ipOwner : undefined;
+    const named = nameMatches && (device.identity !== undefined || !answered.has(byName)) ? byName : undefined;
+    const remembered = twin ?? atOwnAddress ?? named;
     if (remembered) {
+      answered.add(remembered);
       // Same device, possibly at a new address — carry the address over, keep the id.
       remembered.ip = device.ip;
       const identity = mergeIdentity(remembered.identity, device.identity);
@@ -257,7 +264,6 @@ export function mergeDiscovered(
       }
       continue;
     }
-    const ipOwner = [...byId.values()].find(record => record.ip === device.ip);
     if (ipOwner) {
       onCollision?.(label, ipOwner.id);
       continue;
@@ -275,6 +281,32 @@ export function mergeDiscovered(
     });
   }
   return [...byId.values()];
+}
+
+/**
+ * Whether a find that tells neither serial nor MAC is the record whose address it answers at. Receivers of one model
+ * advertise the model as their name, so the name points every one of them at the first record — the address is what
+ * tells them apart. It does so for a record of the find's model, or whose id comes from the find's model or name; a
+ * name of its own that another record carries is stronger (two named receivers whose addresses the router swapped).
+ *
+ * @param record the record that holds the address
+ * @param device the find
+ * @param byName the record the find's name points at
+ * @returns whether the find is that record
+ */
+function sitsAt(record: DeviceRecord, device: DiscoveredDevice, byName: DeviceRecord | undefined): boolean {
+  if (device.identity) {
+    return false; // it says who it is — the address proves nothing against that
+  }
+  const label = device.name || device.ip;
+  if (record.model && device.model && idSegment(record.model) !== idSegment(device.model)) {
+    return false;
+  }
+  if (comesFrom(record.id, label) || comesFrom(record.id, device.model)) {
+    return true;
+  }
+  const nameIsItsOwn = idSegment(label) !== idSegment(device.model ?? "");
+  return record.model !== undefined && device.model !== undefined && !(byName && nameIsItsOwn);
 }
 
 /**

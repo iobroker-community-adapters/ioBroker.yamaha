@@ -262,6 +262,11 @@ function mockAdapter(devices: Record<string, unknown> = {}): any {
       return Promise.resolve(true);
     }),
     deviceListChanged: vi.fn(() => Promise.resolve()),
+    // The ids in use, as the adapter hands them to the step that gives a new device its id (main.test.ts proves them).
+    assignDeviceId: vi.fn((assign: (taken: ReadonlySet<string>) => Promise<unknown>) => {
+      const { entered, found } = deviceListsOf(listed(), "yamaha.0");
+      return assign(new Set([...entered, ...found].map(({ id }) => id)));
+    }),
     rediscoverNow: vi.fn(),
     setVolumePercent: vi.fn((id: string, on: boolean) => {
       merge(`yamaha.0.${id}`, { native: { volumeAsPercent: on } });
