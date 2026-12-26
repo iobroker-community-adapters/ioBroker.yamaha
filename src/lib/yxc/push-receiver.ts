@@ -3,6 +3,8 @@ import { isIPv4, resolveIPv4 } from "../network-interfaces";
 import { decodeDeviceText } from "../util";
 import { sourceAddress } from "../source-address";
 import { errText } from "../err-text";
+import type { LogOnce } from "../log-once";
+import { logOnceOn } from "../problem-log";
 
 /** The UDP port MusicCast devices push unsolicited events to. */
 const YXC_PUSH_PORT = 41100;
@@ -110,6 +112,7 @@ export class YxcPushReceiver {
   private retryTimer: ioBroker.Timeout | undefined;
   /** Whether a bind failed since the last successful listen — the warning is given once, the recovery once. */
   private bindFailed = false;
+  private readonly once: LogOnce;
 
   /**
    * @param deps adapter logger and timer callbacks
@@ -118,7 +121,9 @@ export class YxcPushReceiver {
   public constructor(
     private readonly deps: YxcPushReceiverDeps,
     private readonly factory: PushSocketFactory = defaultFactory,
-  ) {}
+  ) {
+    this.once = logOnceOn(deps.log);
+  }
 
   /**
    * Register a handler for pushes from a device.
@@ -220,7 +225,10 @@ export class YxcPushReceiver {
     // Runtime error on a socket that was listening — not normal; rebind after a delay
     // (registrations survive). listening resets so a failed rebind falls back cleanly.
     this.listening = false;
-    this.deps.log.warn(`YXC push socket error, rebinding in ${REBIND_DELAY_MS / 1000}s: ${errText(err)}`);
+    // Once per reason and never "over": every rebind that works would arm the next warning of a socket that keeps failing.
+    this.once.report("socket", `YXC push socket error, rebinding in ${REBIND_DELAY_MS / 1000}s: ${errText(err)}`, {
+      kind: errText(err),
+    });
     this.retryTimer = this.deps.schedule(() => this.start(), REBIND_DELAY_MS);
   }
 

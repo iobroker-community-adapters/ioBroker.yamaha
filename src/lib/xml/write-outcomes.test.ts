@@ -69,7 +69,7 @@ describe("every XML write says what became of it (review 2026-10-05, A3)", () =>
     const h = await fullDevice();
     await expect(Promise.resolve(h.controller.handleWrite(id, value))).resolves.toBe("sent");
     h.client.sendError = new XmlRefusalError("<Main_Zone>", 3);
-    await expect(Promise.resolve(h.controller.handleWrite(id, value))).resolves.toBe("refused");
+    await expect(Promise.resolve(h.controller.handleWrite(id, value))).resolves.toEqual({ refused: "RC=3" });
     h.client.sendError = new Error("ECONNRESET");
     await expect(Promise.resolve(h.controller.handleWrite(id, value))).resolves.toBe("unavailable");
     await settle();

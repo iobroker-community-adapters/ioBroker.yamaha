@@ -1,3 +1,4 @@
+import { problemLog } from "../problem-log";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { XmlBrowseDriver, declaredPadKeys, parseXmlListInfo, type XmlZoneWidePad } from "./xml-browse-driver";
@@ -234,7 +235,7 @@ describe("XmlBrowseDriver back and the cursor pad (#613)", () => {
 });
 
 describe("XmlBrowseDriver — a cursor press with no open menu says so (audit 2026-09-06)", () => {
-  it("warns instead of returning in silence", async () => {
+  it("warns instead of returning in silence", () => {
     // The pad is offered on this generation because List_Control declares the full cross, but
     // the command is addressed to the source whose menu is open. With none open the press used
     // to vanish without a word: the user saw a complete pad that did nothing.
@@ -250,14 +251,35 @@ describe("XmlBrowseDriver — a cursor press with no open menu says so (audit 20
       },
       new Set(["NET_RADIO"]),
       instantDelay,
-      { log: { debug: () => {}, info: () => {}, warn: message => void warnings.push(message) } },
+      { problems: { report: (_key, text) => void warnings.push(text), recovered: () => {} } },
     );
 
-    await driver.cursor("left");
+    expect(driver.cursor("left")).toBe("unsent");
+    // Neither is a word the pad has no key for, nor a menu key where no menu is declared.
+    expect(driver.cursor("sideways")).toBe("unsent");
+    expect(driver.menu("option")).toBe("unsent");
 
     expect(calls).toEqual([]);
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toContain("player.browse.source");
+  });
+
+  it("says it once, until a key reached an open menu", async () => {
+    const warned: string[] = [];
+    const log = { debug: () => {}, info: () => {}, warn: (line: string) => void warned.push(line) };
+    const problems = problemLog("living", log);
+    const driver = new XmlBrowseDriver(
+      { send: () => Promise.resolve(), getXml: () => Promise.resolve(listBody({})) },
+      new Set(["NET_RADIO"]),
+      instantDelay,
+      { problems },
+    );
+    driver.attach({ onWindow: () => {} } as unknown as BrowseEngine);
+    await driver.cursor("left");
+    // The press is answered as sent, which ends a problem of the datapoint itself — not this one.
+    problems.recovered("remote.cursor", "accepted");
+    await driver.cursor("up");
+    expect(warned).toHaveLength(1);
   });
 });
 
@@ -430,7 +452,7 @@ describe("XmlBrowseDriver paging and its guards", () => {
         waited.push(ms);
         return Promise.resolve();
       },
-      { log: { debug: () => {}, info: () => {}, warn: line => void warnings.push(line) } },
+      { problems: { report: (_key, text) => void warnings.push(text), recovered: () => {} } },
     );
     const windows: BrowseWindow[] = [];
     driver.attach({ onWindow: (window: BrowseWindow) => windows.push(window) } as unknown as BrowseEngine);

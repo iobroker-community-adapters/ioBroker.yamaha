@@ -305,7 +305,7 @@ describe("TransportConnectionAdapter — what the handle asks of a controller (2
     const listeners: Array<() => void> = [];
     const controller: AdaptedController = {
       start: () => Promise.resolve(true),
-      handleWrite: () => Promise.resolve("refused" as const),
+      handleWrite: () => Promise.resolve({ refused: "@RESTRICTED" }),
       onDrop: () => {},
       close: () => {},
       readComplete: () => complete,
@@ -313,7 +313,11 @@ describe("TransportConnectionAdapter — what the handle asks of a controller (2
       firmware: () => "1.80",
     };
     adapter.bind(controller);
-    await expect(adapter.handleWrite("power", true)).resolves.toBe("refused");
+    await expect(adapter.handleWrite("power", true)).resolves.toEqual({ refused: "@RESTRICTED" });
+    // The last value of a datapoint, owned or not — what the handle asks whether the zone is off (#662).
+    expect(adapter.reported("power")).toBeUndefined();
+    adapter.interceptSetStateAck("living.power", false);
+    expect(adapter.reported("power")).toBe(false);
     expect(adapter.readComplete()).toBe(false);
     let called = 0;
     adapter.onReadComplete(() => called++);

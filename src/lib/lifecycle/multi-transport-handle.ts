@@ -10,9 +10,12 @@ import {
 import { capabilityKeyOf, ownerOnlyWrite, type Transport } from "../catalog/owner-policy";
 import type { ConnectionHandle, ControllerLog } from "../controller";
 import { errText } from "../err-text";
+import type { LogOnce } from "../log-once";
+import { problemLog, type ProblemLog } from "../problem-log";
 import { readyLine } from "../ready-line";
 import type { HandleCapture, TransportCapture } from "../diagnostics/types";
 import type { CommandAttempt, TrafficRecorder } from "../diagnostics/traffic-recorder";
+import { splitZone, zonePrefix } from "../catalog/zones";
 import { emptyLearnedTree, readInDue, type LearnedTree } from "./learned-tree";
 import { RetryLoop, type Backoff } from "./reconnect-strategy";
 import { DropLatch } from "./drop-latch";
@@ -20,11 +23,11 @@ import { DropLatch } from "./drop-latch";
 /**
  * What a transport made of a user write:
  * - `sent`: the device took it, or it is on its way.
- * - `refused`: the device said no.
+ * - `refused`: the device said no — as an object with its reason, which {@link MultiTransportHandle} puts in the log.
  * - `unavailable`: the transport could not send it at all.
  * - `unclear`: nothing can be said, so nothing may be sent again.
  */
-export type WriteOutcome = "sent" | "refused" | "unavailable" | "unclear";
+export type WriteOutcome = "sent" | "refused" | "unavailable" | "unclear" | { readonly refused: string };
 
 /**
  * One transport's live connection, as the {@link MultiTransportHandle} drives it. The transport
@@ -40,6 +43,8 @@ export interface TransportConnection {
   seedOwned(ownedIds: ReadonlySet<string>): void | Promise<void>;
   /** Apply a user write to one of this transport's states; says what became of it. */
   handleWrite(canonicalId: string, value: unknown): Promise<WriteOutcome>;
+  /** The value this transport last reported for a datapoint (canonical id), whoever owns it. Optional. */
+  reported?(canonicalId: string): boolean | number | string | null | undefined;
   /** Register a drop handler for this transport. */
   onDrop(cb: (reason?: Error) => void): void;
   /**
@@ -98,6 +103,8 @@ export interface DeviceTreeDeps {
   upsertObject(id: string, def: ObjectDef, settle?: boolean): Promise<void>;
   /** Adapter log. */
   log: ControllerLog;
+  /** What the adapter already said once — kept over a device's connections; a handle without it keeps its own. */
+  once?: LogOnce;
   /** Report the currently live transports (their id-safe names) after every change. */
   onTransports?(names: string[]): void;
   /**
@@ -185,6 +192,8 @@ export class MultiTransportHandle implements ConnectionHandle {
   /** The device is gone (the last transport dropped) — reported once, kept until the supervisor registers. */
   private readonly gone = new DropLatch();
   private closed = false;
+  /** The device's refusals, each said once. */
+  private readonly problems: ProblemLog;
 
   /**
    * @param deviceId the id-safe device id (object-tree path segment)
@@ -197,6 +206,7 @@ export class MultiTransportHandle implements ConnectionHandle {
     private readonly deps: MultiTransportDeps,
   ) {
     this.live = [...connections];
+    this.problems = problemLog(deviceId, deps.log, deps.once);
     this.writtenObjects = deps.writtenObjects ?? new Map<string, string>();
     this.missing = new Set(deps.missing ?? []);
     this.tree = deps.tree?.get() ?? emptyLearnedTree();
@@ -691,6 +701,7 @@ export class MultiTransportHandle implements ConnectionHandle {
         !ownerOnlyWrite(capabilityKeyOf(owner, canonicalId));
       const others = (this.tree.shared[canonicalId] ?? []).filter(transport => transport !== owner);
       let reason = "offline";
+      let refusal: string | undefined;
       for (const transport of [owner, ...others]) {
         const connection = this.live.find(c => c.transport === transport);
         if (transport !== owner) {
@@ -712,12 +723,29 @@ export class MultiTransportHandle implements ConnectionHandle {
           attempts.push({ transport, outcome: "offline" });
           continue;
         }
-        const outcome = await connection.handleWrite(canonicalId, value);
+        const answer = await connection.handleWrite(canonicalId, value);
+        const outcome = typeof answer === "object" ? "refused" : answer;
         attempts.push({ transport, outcome, ...(transport !== owner ? { because: `${owner} ${reason}` } : {}) });
+        if (outcome === "sent") {
+          this.problems.recovered(canonicalId, `the device accepted ${canonicalId} = ${JSON.stringify(value)}`);
+        }
         if (outcome !== "refused" && outcome !== "unavailable") {
           return;
         }
+        if (outcome === "refused") {
+          const said = typeof answer === "object" ? answer.refused : "no reason given";
+          this.deps.log.debug(
+            `${this.deviceId}: ${transport} refused ${canonicalId} = ${JSON.stringify(value)} (${said})`,
+          );
+          // The first protocol that said no is the most modern one: its words are the most telling.
+          refusal ??= said;
+        }
         reason = outcome === "refused" ? "refused it" : "could not send it";
+      }
+      // No protocol took it. A device that said no is told to the user, once per reason (#615, #662); one nobody
+      // reached is an outage — a state the datapoints show, with each protocol's own debug line.
+      if (refusal !== undefined) {
+        this.warnRefused(canonicalId, value, refusal);
       }
     } catch (e) {
       this.deps.log.debug(`${this.deviceId}: write to ${canonicalId} failed (${errText(e)})`);
@@ -728,6 +756,42 @@ export class MultiTransportHandle implements ConnectionHandle {
         this.deps.confirmPress?.(canonicalId);
       }
     }
+  }
+
+  /**
+   * The ONE warning for a command the device refused on every protocol that could carry it. The value stands in the line
+   * but not in what makes it "the same refusal": −46 after −47 is no news (#662).
+   *
+   * @param canonicalId the datapoint
+   * @param value the refused value
+   * @param refusal the device's reason
+   */
+  private warnRefused(canonicalId: string, value: unknown, refusal: string): void {
+    const { zone, name } = splitZone(canonicalId);
+    const powerId = `${zonePrefix(zone)}power`;
+    const off =
+      name !== "power" && this.reportedValue(powerId) === false
+        ? ` — the ${zone === "main" ? "main zone" : "zone"} is switched off`
+        : "";
+    this.problems.report(
+      canonicalId,
+      `the device refused ${canonicalId} = ${JSON.stringify(value)} (${refusal})${off}`,
+      `${refusal}${off}`,
+    );
+  }
+
+  /**
+   * The value of a datapoint as its owner last reported it — from another protocol where the owner said none.
+   *
+   * @param canonicalId the datapoint
+   * @returns the value, undefined when no live protocol reported one
+   */
+  private reportedValue(canonicalId: string): boolean | number | string | null | undefined {
+    const owner = this.ownerByCanonicalId.get(canonicalId);
+    return [...this.live]
+      .sort((a, b) => Number(b.transport === owner) - Number(a.transport === owner))
+      .map(connection => connection.reported?.(canonicalId))
+      .find(value => value !== undefined);
   }
 
   /**

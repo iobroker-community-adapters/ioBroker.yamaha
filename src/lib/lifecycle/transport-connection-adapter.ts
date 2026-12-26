@@ -231,6 +231,14 @@ export class TransportConnectionAdapter implements TransportConnection {
   }
 
   /**
+   * @param canonicalId a datapoint
+   * @returns the value the controller last reported for it, whoever owns it
+   */
+  public reported(canonicalId: string): boolean | number | string | null | undefined {
+    return this.latest.get(canonicalId);
+  }
+
+  /**
    * The controller's id for a canonical id it never built: the zone folder named back, the id drift reversed.
    *
    * @param canonicalId the canonical id

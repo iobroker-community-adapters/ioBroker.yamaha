@@ -264,6 +264,7 @@ export class YncaMenus {
         upsertObject: this.deps.upsertObject,
         emit: (id, value) => this.deps.setStateAck(`${this.deviceId}.${id}`, value),
         log: this.deps.log,
+        once: this.deps.once,
         delay,
       },
       !proven,

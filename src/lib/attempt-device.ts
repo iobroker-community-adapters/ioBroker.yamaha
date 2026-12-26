@@ -368,6 +368,7 @@ export function attemptDevice(
         upsertObject: ynca.interceptUpsert,
         setStateAck: ynca.interceptSetStateAck,
         log,
+        once: deps.once,
         isEntryEnabled: deps.isEntryEnabled,
         subunitCache: deps.yncaSubunitCache,
         probeMemory: deps.probeMemory,
@@ -403,6 +404,7 @@ export function attemptDevice(
         setStateAck: yxc.interceptSetStateAck,
         reportDeviceName: deps.onDeviceName,
         log,
+        once: deps.once,
         gate,
       }),
     );
@@ -431,6 +433,7 @@ export function attemptDevice(
           upsertObject: xml.interceptUpsert,
           setStateAck: xml.interceptSetStateAck,
           log,
+          once: deps.once,
           gate,
           probeMemory: deps.probeMemory,
           host: device.ip,

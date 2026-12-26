@@ -7,7 +7,9 @@ import { resolveIPv4 } from "../network-interfaces";
 import { parseYxcFeatures, type YxcCapabilities } from "./capability";
 import type { YxcClientLike } from "./client-contract";
 import { distributionSummary, type DistributionSummary } from "./distribution";
-import { answeredByDevice } from "./http-client";
+import { YxcTransportError } from "./http-client";
+import type { ProblemLog } from "../problem-log";
+import { failedWrite } from "../write-refusal";
 
 /** How often, and how far apart, a new group is read back until it works (YXC Advanced §9.1.8-3: up to 3 min). */
 const GROUP_BUILD_POLLS = 36;
@@ -15,6 +17,9 @@ const GROUP_BUILD_POLL_MS = 5000;
 
 /** The longest group name the device takes, in UTF-8 bytes (YXC Advanced §5.6). */
 const GROUP_NAME_MAX_BYTES = 128;
+
+/** The datapoint a link is written to — what a target that cannot be linked is said under. */
+const LINK_KEY = "multiroom.group.linkDevice";
 
 /** What a group change needs from its controller. */
 export interface LinkGroupDeps {
@@ -32,6 +37,8 @@ export interface LinkGroupDeps {
   gate: CommandGate;
   /** Adapter log. */
   log: ControllerLog;
+  /** The device's problems, each said once. */
+  problems: ProblemLog;
   /** Re-read this device's distribution (its datapoints follow) and say what it is now. */
   refresh(): Promise<DistributionSummary>;
   /** What the last distribution read said about this device's group. */
@@ -127,7 +134,12 @@ export class LinkGroup {
         () => undefined,
       );
     return outcome.catch((e: unknown) => {
-      this.deps.log.warn(`${this.deps.deviceId}: a group change failed: ${errText(e)}`);
+      const text = `a group change failed: ${errText(e)}`;
+      if (e instanceof YxcTransportError) {
+        this.deps.log.debug(`${this.deps.deviceId}: ${text}`);
+      } else {
+        this.deps.problems.report("multiroom.group", text);
+      }
       return "unavailable" as const;
     });
   }
@@ -145,7 +157,7 @@ export class LinkGroup {
       const clientIp = (await resolveIPv4(target)) ?? target;
       const partner = this.deps.clientFor?.(clientIp) ?? this.deps.clientFor?.(target);
       if (!partner) {
-        log.warn(`${deviceId}: cannot link ${target} — not a known device`);
+        this.deps.problems.report(LINK_KEY, `cannot link ${target} — not a known device`);
         return "unavailable";
       }
       const master = this.deps.features();
@@ -160,8 +172,9 @@ export class LinkGroup {
         // unchecked and the build failed silently after three minutes of polling (audit 2026-09-29, C43).
         const version = joining?.version ?? 1;
         if (!master.compatibleClients.includes(Math.floor(version))) {
-          log.warn(
-            `${deviceId}: cannot link ${target} — its MusicCast Link version ${version} is not one this device takes (${master.compatibleClients.join(", ")}); a firmware update of either brings them together`,
+          this.deps.problems.report(
+            LINK_KEY,
+            `cannot link ${target} — its MusicCast Link version ${version} is not one this device takes (${master.compatibleClients.join(", ")}); a firmware update of either brings them together`,
           );
           return "unavailable";
         }
@@ -184,9 +197,8 @@ export class LinkGroup {
       hold(this.awaitGroupBuilt());
       return "sent";
     } catch (e) {
-      // A user action failing must be visible — warn, like every other write command.
-      log.warn(`${deviceId}: linkClient(${target}) failed: ${errText(e)}`);
-      return answeredByDevice(e) ? "refused" : "unavailable";
+      log.debug(`${deviceId}: linkClient(${target}) failed: ${errText(e)}`);
+      return failedWrite(e);
     }
   }
 
@@ -219,9 +231,8 @@ export class LinkGroup {
       await this.deps.refresh();
       return "sent";
     } catch (e) {
-      // A user action failing must be visible — warn, like every other write command.
-      this.deps.log.warn(`${this.deps.deviceId}: leaveGroup failed: ${errText(e)}`);
-      return answeredByDevice(e) ? "refused" : "unavailable";
+      this.deps.log.debug(`${this.deps.deviceId}: leaveGroup failed: ${errText(e)}`);
+      return failedWrite(e);
     }
   }
 
@@ -245,8 +256,8 @@ export class LinkGroup {
         outcome = "sent";
       }
     } catch (e) {
-      log.warn(`${deviceId}: renaming the group failed: ${errText(e)}`);
-      outcome = answeredByDevice(e) ? "refused" : "unavailable";
+      log.debug(`${deviceId}: renaming the group failed: ${errText(e)}`);
+      outcome = failedWrite(e);
     }
     // The device's name again — the one it took, or the one it kept.
     await this.deps.refresh();
@@ -273,8 +284,8 @@ export class LinkGroup {
       await this.deps.refresh();
       return "sent";
     } catch (e) {
-      log.warn(`${deviceId}: leaving the group after the input change failed: ${errText(e)}`);
-      // This leave runs in the background (leaveAfterInputChange): nobody reads its outcome, the warning is the trace.
+      // No user command: this leave runs in the background (leaveAfterInputChange), nobody reads its outcome.
+      log.debug(`${deviceId}: leaving the group after the input change failed: ${errText(e)}`);
       return "unavailable";
     }
   }

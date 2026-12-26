@@ -28,9 +28,14 @@ describe("PerDeviceCaches (audit 2026-09-29, A28)", () => {
     const source = readFileSync(join(__dirname, "../../main.ts"), "utf8");
     const loose = [...source.matchAll(/private (?:readonly )?(\w+) = new (?:Map|Set)</g)].map(match => match[1]);
     // Not per device: addresses (cleared with the record), the ids deleted this session (must
-    // outlive the delete), the search warnings, the NOTIFY throttle (per address), the searches
+    // outlive the delete), the NOTIFY throttle (per address), the searches
     // and description fetches in flight (ended on unload), and the deletes under way (the unload waits for them, and a
     // delete forgets its own device in the middle).
+    // A memory of what was said is a collection too: a device's own is made through the register (`saidOf`), or a
+    // device deleted and added again keeps its first refusal at debug (#662). Only the search has one beside it.
+    const memories = [...source.matchAll(/private (?:readonly )?(\w+)[^=;\n]*= (?:logOnceOn|new LogOnce)\(/g)];
+    expect(memories.map(match => match[1])).toEqual(["searchOnce"]);
+    expect(source.match(/(?:logOnceOn|new LogOnce)\(/g)).toHaveLength(2);
     expect(loose.sort()).toEqual([
       "deletesRunning",
       "fetchesInFlight",
@@ -38,7 +43,6 @@ describe("PerDeviceCaches (audit 2026-09-29, A28)", () => {
       "notifyProbed",
       "removed",
       "searchesInFlight",
-      "warnedSearch",
     ]);
   });
 });

@@ -170,6 +170,24 @@ describe("SsdpListener", () => {
     expect(sockets[0].closed).toBe(0);
   });
 
+  // Every device of the network announces itself again and again (#662).
+  test("the same failure of the callback is said once, another one anew", async () => {
+    const l = log();
+    let reason = "boom";
+    const onAlive = vi.fn(() => {
+      throw new Error(reason);
+    });
+    await new SsdpListener({ interfaces: [], log: l, onAlive }).start();
+    const alive = (address: string): void =>
+      sockets[0].emit("message", Buffer.from("NOTIFY * HTTP/1.1\r\nNTS: ssdp:alive\r\n\r\n"), { address });
+    alive("1.2.3.4");
+    alive("1.2.3.5");
+    expect(l.warn).toHaveBeenCalledTimes(1);
+    reason = "other";
+    alive("1.2.3.4");
+    expect(l.warn).toHaveBeenCalledTimes(2);
+  });
+
   test("rejects start on a bind error", async () => {
     fail.bind = true;
     await expect(new SsdpListener({ interfaces: [], log: log(), onAlive: vi.fn() }).start()).rejects.toThrow(

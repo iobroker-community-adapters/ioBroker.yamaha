@@ -13,7 +13,6 @@ import {
   parseSceneList,
   parseInputSources,
   parseReadOnlyInputs,
-  XmlRefusalError,
   type BasicStatus,
   type XmlDescriptor,
   type XmlDialect,
@@ -26,6 +25,8 @@ import { XML_AMP_CATALOG } from "./catalog";
 import { errText } from "../err-text";
 import { PollDropDetector } from "../lifecycle/poll-drop-detector";
 import type { WriteOutcome } from "../lifecycle/multi-transport-handle";
+import { problemLog, type ProblemLog } from "../problem-log";
+import { failedWrite } from "../write-refusal";
 import type { BrowseEngine } from "../browse/browse-engine";
 import { createBrowseSurface } from "../browse/surface";
 import { XmlBrowseDriver } from "../browse/xml-browse-driver";
@@ -34,7 +35,6 @@ import { sceneListSurface, sceneNumber, sceneRecallStates } from "../catalog/sce
 import { splitZone } from "../catalog/zones";
 import { XML_ZONES, type XmlZone } from "./zones";
 import { MEMORY_KEY, xmlInputsKey, xmlScenesKey, xmlStatusFieldsKey } from "../lifecycle/memory-keys";
-import { HttpStatusError } from "../util";
 import type { XmlControllerContext, XmlControllerDeps, XmlWriteRoute } from "./controller-context";
 import { XmlTuner } from "./tuner";
 import { XmlPlayerBlocks } from "./player-blocks";
@@ -93,6 +93,8 @@ export class XmlDeviceController {
   private readonly readOnlyStates = new Set<string>();
   /** What the parts share with this controller. */
   private readonly context: XmlControllerContext;
+  /** What goes wrong with this device, each said once. */
+  private readonly problems: ProblemLog;
   /** The classic tuner surface. */
   private readonly tuner: XmlTuner;
   /** The "now playing" block of every zone. */
@@ -114,6 +116,7 @@ export class XmlDeviceController {
     private readonly deps: XmlControllerDeps,
     private readonly pollIntervalMs: number = DEFAULT_POLL_INTERVAL_MS,
   ) {
+    this.problems = problemLog(deviceId, deps.log, deps.once);
     this.context = {
       deviceId,
       deps,
@@ -543,6 +546,7 @@ export class XmlDeviceController {
         info: message => log.info(`${this.deviceId}: ${message}`),
         warn: message => log.warn(`${this.deviceId}: ${message}`),
       },
+      problems: this.problems,
       zoneWide: this.commands.mainZonePad(),
       mainZone: {
         input: () => this.players.inputOf("main"),
@@ -553,6 +557,7 @@ export class XmlDeviceController {
       upsertObject: this.deps.upsertObject,
       emit: (id, value) => this.emit(id, value),
       log: this.deps.log,
+      once: this.deps.once,
       delay,
     });
   }
@@ -732,7 +737,7 @@ export class XmlDeviceController {
       // The read-back after a user write reaches this without an awaiting caller (see
       // applyCommand), so a throw would be an unhandled rejection — and that stops the
       // instance. Like the MusicCast twin, the answer stays "the device answered".
-      this.deps.log.warn(`${this.deviceId}: could not apply the ${zone.key} status (${errText(e)})`);
+      this.problems.report(`status.${zone.key}`, `could not apply the ${zone.key} status (${errText(e)})`);
     }
     return true;
   }
@@ -979,14 +984,15 @@ export class XmlDeviceController {
       try {
         await readBack?.();
       } catch (e) {
-        this.deps.log.warn(`${this.deviceId}: reading back after an XML command failed: ${errText(e)}`);
+        this.deps.log.debug(`${this.deviceId}: reading back after an XML command failed: ${errText(e)}`);
       }
     })();
     return outcome;
   }
 
   /**
-   * Send one command; a refusal or a transport error is logged, never thrown.
+   * Send one command; a refusal goes back with its reason (the handle warns, once no protocol took the write), a
+   * request nobody answered is an outage — both leave a debug line, neither is thrown.
    *
    * @param command the zone element and the inner XML to send
    * @returns `sent`, `refused` (a return code, an empty answer, an HTTP 400) or `unavailable` (no answer)
@@ -996,10 +1002,10 @@ export class XmlDeviceController {
       await this.deps.client.send(command.zone, command.inner);
       return "sent";
     } catch (e) {
-      this.deps.log.warn(`${this.deviceId}: XML command failed: ${errText(e)}`);
+      this.deps.log.debug(`${this.deviceId}: XML command failed: ${errText(e)}`);
       // An answer that says no — a return code, or an HTTP status outside 2xx — is a refusal; only a request
       // nobody answered is "unavailable" (review 2026-10-05, E: the message text decided before).
-      return e instanceof XmlRefusalError || e instanceof HttpStatusError ? "refused" : "unavailable";
+      return failedWrite(e);
     }
   }
 }

@@ -8,6 +8,7 @@ import type { ObjectDef } from "./catalog/types";
 import type { HandleCapture } from "./diagnostics/types";
 import type { CommandGate } from "./lifecycle/command-gate";
 import type { ProbeMemory } from "./lifecycle/probe-memory";
+import type { LogOnce } from "./log-once";
 
 /** Log surface every device controller needs — one definition, not one per transport. */
 export interface ControllerLog {
@@ -31,6 +32,8 @@ export interface ControllerDepsBase {
   setStateAck(id: string, value: boolean | number | string | null): void;
   /** Adapter log. */
   log: ControllerLog;
+  /** What the adapter already said once — kept over a device's connections; a controller without it keeps its own. */
+  once?: LogOnce;
   /**
    * The device's command gate for this transport: every request is paced through it, and its signal is the
    * connection's shutdown flag — a closed gate ends pending waits and stops state writes from a request that

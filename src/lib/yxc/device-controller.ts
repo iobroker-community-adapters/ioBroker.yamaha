@@ -60,6 +60,8 @@ import { reported } from "./values";
 import { keyedCommon, parentChannels } from "../catalog/types";
 import { knownScenes, resolveSceneNumber, sceneListSurface, sceneRecallStates } from "../catalog/scene-titles";
 import type { WriteOutcome } from "../lifecycle/multi-transport-handle";
+import { problemLog, type ProblemLog } from "../problem-log";
+import { failedWrite } from "../write-refusal";
 import type { BrowseEngine } from "../browse/browse-engine";
 import { createBrowseSurface } from "../browse/surface";
 import { YxcBrowseDriver, yxcListLanguage } from "../browse/yxc-browse-driver";
@@ -313,6 +315,8 @@ export class YxcDeviceController {
   private dist: DistributionSummary = distributionSummary(undefined);
   /** The MusicCast Link group: link, leave and rename, one change at a time. */
   private readonly group: LinkGroup;
+  /** What goes wrong with this device, each said once. */
+  private readonly problems: ProblemLog;
   /** The tuner features (bands + preset mode) — a preset recall needs the band. */
   private tunerFeatures: YxcTunerFeatures | undefined;
   /** Whether the device reports the clock/alarm block (gates the clock poll). */
@@ -376,7 +380,9 @@ export class YxcDeviceController {
     private readonly deviceId: string,
     private readonly deps: YxcControllerDeps,
   ) {
+    this.problems = problemLog(deviceId, deps.log, deps.once);
     this.group = new LinkGroup({
+      problems: this.problems,
       deviceId,
       client: deps.client,
       clientFor: deps.clientFor,
@@ -528,9 +534,10 @@ export class YxcDeviceController {
     }
     const objects = mapYxcToObjects(this.capabilities, reported);
     if (objects.length === 0) {
-      this.deps.log.warn(`${this.deviceId}: no capabilities reported — creating no objects`);
+      this.problems.report("yxc", "no capabilities reported over MusicCast — creating no objects");
       return false;
     }
+    this.problems.recovered("yxc", "capabilities reported over MusicCast");
     // Parents before children (channels before their states) — created in order.
     for (const object of objects) {
       await this.publish(object);
@@ -957,15 +964,15 @@ export class YxcDeviceController {
     try {
       await write.run(this.deps.client);
     } catch (e) {
-      this.deps.log.warn(`${this.deviceId}: ${entry.state} could not be set (${errText(e)})`);
+      this.deps.log.debug(`${this.deviceId}: ${entry.state} could not be set (${errText(e)})`);
       this.checkAliveAfter(e);
       // A write nobody answered leaves it to the liveness check (and to the next protocol).
-      if (!answeredByDevice(e)) {
-        return "unavailable";
+      outcome = failedWrite(e);
+      if (outcome === "unavailable") {
+        return outcome;
       }
       // A refused setting is read back like a taken one — the datapoint shows what the device
       // kept (audit 2026-09-24, C28).
-      outcome = "refused";
     }
     void this.readSystemBack(entry.state);
     return outcome;
@@ -1046,6 +1053,7 @@ export class YxcDeviceController {
       upsertObject: (_id, def) => this.publish(def),
       emit: (id, value) => this.emit(id, value),
       log: this.deps.log,
+      once: this.deps.once,
       delay: ms => gate.delay(ms),
     });
   }
@@ -1439,7 +1447,13 @@ export class YxcDeviceController {
       this.emit("player.netPlayer.playMessage", notice.playMessage);
     }
     const control = notice.presetControl;
-    if (!control || control.result === "success") {
+    if (!control) {
+      return;
+    }
+    if (control.result === "success") {
+      if (control.type === "recall") {
+        this.problems.recovered("favourite", `favourite ${control.num} recalled`);
+      }
       return;
     }
     const recalled = this.lastPresetRecall;
@@ -1447,7 +1461,12 @@ export class YxcDeviceController {
       control.type === "recall" && recalled?.num === control.num && Date.now() - recalled.at < PRESET_VERDICT_MS;
     if (ours) {
       this.lastPresetRecall = undefined;
-      this.deps.log.warn(`${this.deviceId}: favourite ${control.num} could not be recalled (${control.result})`);
+      // The verdict comes after the write was answered as sent, so the handle cannot say it: a key of its own.
+      this.problems.report(
+        "favourite",
+        `favourite ${control.num} could not be recalled (${control.result})`,
+        control.result,
+      );
     } else {
       this.deps.log.debug(`${this.deviceId}: preset ${control.type} ${control.num}: ${control.result}`);
     }
@@ -1765,7 +1784,7 @@ export class YxcDeviceController {
       // receiver at all — js-controller turns an unhandled rejection into an adapter stop.
       // The return value answers "did the DEVICE answer", and it did: writing its answer into
       // the tree failing says nothing about the connection, so this must not report a drop.
-      this.deps.log.warn(`${this.deviceId}: could not apply the ${zone} status (${errText(e)})`);
+      this.problems.report(`status.${zone}`, `could not apply the ${zone} status (${errText(e)})`);
     }
     return true;
   }
@@ -1997,7 +2016,7 @@ export class YxcDeviceController {
       try {
         if (outcome === "sent") {
           await this.confirmWrite(stateId, command, written);
-        } else if (outcome === "refused") {
+        } else if (typeof outcome === "object") {
           // The device said no: the datapoint still shows the refused value, and no event will
           // correct it (nothing changed) — read what the device kept (audit 2026-09-24, C28).
           await this.readBackAfter(stateId, command);
@@ -2027,7 +2046,7 @@ export class YxcDeviceController {
           // The device sets all three bands in one call, so the other two come from the
           // cache. Without a cached set we must NOT invent 0/0/0 — that would silently
           // flatten the user's other two bands. The cache fills from a zone status, so
-          // fetch one first; only if even that fails is the write refused (with a warning).
+          // fetch one first; only if even that fails is the write not sent.
           const { zone, band, value } = command;
           let current = this.lastEqualizer.get(zone);
           if (!current) {
@@ -2035,7 +2054,7 @@ export class YxcDeviceController {
             current = this.lastEqualizer.get(zone);
           }
           if (!current) {
-            this.deps.log.warn(
+            this.deps.log.debug(
               `${this.deviceId}: not writing ${stateId} — the device has not reported its equalizer bands yet`,
             );
             return "unavailable";
@@ -2114,9 +2133,9 @@ export class YxcDeviceController {
         }
       }
     } catch (e) {
-      this.deps.log.warn(`${this.deviceId}: write to ${stateId} failed: ${errText(e)}`);
+      this.deps.log.debug(`${this.deviceId}: write to ${stateId} failed: ${errText(e)}`);
       this.checkAliveAfter(e);
-      return answeredByDevice(e) ? "refused" : "unavailable";
+      return failedWrite(e);
     }
     return "sent";
   }

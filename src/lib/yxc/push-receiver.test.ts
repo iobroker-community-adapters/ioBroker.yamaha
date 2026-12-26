@@ -249,6 +249,24 @@ describe("YxcPushReceiver", () => {
     expect(sockets[1].boundPort).toBe(41100);
   });
 
+  // A socket that fails after every rebind that worked wrote its warning every time (#662).
+  test("a socket that keeps failing for the same reason is said once", () => {
+    const sockets: FakeSocket[] = [];
+    const d = makeDeps();
+    const receiver = new YxcPushReceiver(d.deps, () => {
+      const s = new FakeSocket();
+      sockets.push(s);
+      return s;
+    });
+    receiver.start();
+    for (const reason of ["EIO", "EIO", "ENOBUFS"]) {
+      sockets.at(-1)!.emitListening();
+      sockets.at(-1)!.emitError(new Error(reason));
+      d.fireScheduled();
+    }
+    expect(d.warnings.map(line => /: (\w+)$/.exec(line)?.[1])).toEqual(["EIO", "ENOBUFS"]);
+  });
+
   test("close closes the socket", () => {
     const fake = new FakeSocket();
     const receiver = new YxcPushReceiver(makeDeps().deps, () => fake);

@@ -1,3 +1,4 @@
+import { LogOnce } from "./lib/log-once";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -2470,6 +2471,69 @@ describe("Yamaha auto-discovery", () => {
     await flush();
     expect(ctx.i.log.warn).toHaveBeenCalledWith(expect.stringContaining("auto-discovery scan failed"));
     expect(ctx.calls.map(c => c.device.ip)).toEqual(["192.168.1.20"]);
+  });
+
+  // Every search fails the same way while the network is down: said once, and one line when it works again (#662).
+  it("says a failing scan once over the searches, and its end once", async () => {
+    mocks.found = [{ id: "RX-V685", ip: "192.168.1.20" }];
+    mocks.discoverYamaha.mockRejectedValue(new Error("no route to multicast"));
+    const ctx = setup({ entered: [] });
+    await ctx.i.onReady();
+    await flush();
+    const scan = (ctx.i as unknown as { searchNetwork(): Promise<unknown> }).searchNetwork.bind(ctx.i);
+    await scan();
+    const said = (level: "warn" | "info", part: string): number =>
+      vi.mocked(ctx.i.log[level]).mock.calls.filter(([line]) => String(line).includes(part)).length;
+    expect(said("warn", "auto-discovery scan failed")).toBe(1);
+    mocks.discoverYamaha.mockResolvedValue([]);
+    await scan();
+    await scan();
+    expect(said("info", "the network search works")).toBe(1);
+  });
+
+  it("says a failing background discovery once, and its end once", async () => {
+    const ctx = setup({ entered: [] });
+    await ctx.i.onReady();
+    await flush();
+    const inner = ctx.i as unknown as {
+      searchNetwork(): Promise<unknown>;
+      discoverAdditionalDevices(receiver: unknown): Promise<void>;
+    };
+    const search = vi.spyOn(inner, "searchNetwork").mockRejectedValue(new Error("no such table"));
+    const said = (level: "warn" | "info", part: string): number =>
+      vi.mocked(ctx.i.log[level]).mock.calls.filter(([line]) => String(line).includes(part)).length;
+    await inner.discoverAdditionalDevices(undefined);
+    await inner.discoverAdditionalDevices(undefined);
+    expect(said("warn", "background discovery failed")).toBe(1);
+    search.mockResolvedValue([]);
+    await inner.discoverAdditionalDevices(undefined);
+    await inner.discoverAdditionalDevices(undefined);
+    expect(said("info", "the background discovery works")).toBe(1);
+  });
+
+  it("hands every device its own memory of what was said, the same one for each connection until it is deleted", async () => {
+    mocks.found = [
+      { id: "RX-V685", ip: "192.168.1.20" },
+      { id: "WX-030", ip: "192.168.1.21" },
+    ];
+    const ctx = setup({ entered: [] });
+    await ctx.i.onReady();
+    await flush();
+    const memories = ctx.calls.map(call => (call.deps as { once?: unknown }).once);
+    expect(memories).toHaveLength(2);
+    expect(memories[0]).toBeInstanceOf(LogOnce);
+    expect(memories[1]).toBeInstanceOf(LogOnce);
+    expect(memories[1]).not.toBe(memories[0]);
+    const first = ctx.calls[0];
+    const memoryAgain = async (): Promise<unknown> => {
+      const { attemptDevice } = ctx.i as unknown as { attemptDevice(...args: unknown[]): Promise<unknown> };
+      await attemptDevice.call(ctx.i, first.device, undefined, new Set(), {}, {}, {});
+      return (ctx.calls.at(-1)?.deps as { once?: unknown }).once;
+    };
+    expect(await memoryAgain()).toBe(memories[0]);
+    // Deleted and added again, a device's first refusal is news again.
+    await ctx.i.removeDevice((first.device as unknown as { id: string }).id);
+    expect(await memoryAgain()).not.toBe(memories[0]);
   });
 
   it("does not scan at all when devices are configured", async () => {

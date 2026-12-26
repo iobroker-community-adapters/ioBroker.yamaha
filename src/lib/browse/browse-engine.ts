@@ -1,4 +1,6 @@
-import { BROWSE_LINES, type BrowseDriver, type BrowseRow, type BrowseWindow } from "./types";
+import { BROWSE_LINES, type KeyPress, type BrowseDriver, type BrowseRow, type BrowseWindow } from "./types";
+import type { ProblemLog } from "../problem-log";
+import { refusalReason } from "../write-refusal";
 import type { ControllerLog } from "../controller";
 import type { WriteOutcome } from "../lifecycle/multi-transport-handle";
 import { errText } from "../err-text";
@@ -17,6 +19,8 @@ export interface BrowseEngineDeps {
   emit(id: string, value: boolean | number | string | null): void;
   /** Adapter log — its lines already name the device (see `createBrowseSurface`). */
   log: ControllerLog;
+  /** The device's problems, each said once. */
+  problems: ProblemLog;
   /** Adapter-managed delay (so no native timer outlives onUnload). */
   delay(ms: number): Promise<void>;
 }
@@ -74,7 +78,10 @@ function shown(value: unknown): string {
 }
 
 /** What the search for one path segment came to: the window version before its select, or why it ended without one. */
-type SegmentSearch = { before: number } | { failed: string };
+type SegmentSearch = { before: number } | { failed: string; /** The reason without the entry. */ kind?: string };
+
+/** How an operation ended early: no menu was open, or the walk stopped (it said why itself). */
+type Operation = Promise<void | "aborted"> | void | "unopened" | Promise<"aborted" | undefined>;
 
 /**
  * The transport-neutral browsing engine: it owns the `player.browse.*` states, turns
@@ -188,7 +195,7 @@ export class BrowseEngine {
    *
    * @param stateId the state id relative to the device (`remote.…`)
    * @param value the written value
-   * @returns `sent` when the press is on its way, `unavailable` when this device has no such key
+   * @returns `sent` when the press is on its way, `unavailable` when this device has no such key or nothing went out
    */
   public handleRemoteWrite(stateId: string, value: unknown): WriteOutcome {
     if (this.closed) {
@@ -206,11 +213,22 @@ export class BrowseEngine {
     if (typeof value !== "string" || !pad.keys?.includes(value)) {
       return this.dropped(stateId, `${shown(value)} is not a key this device has (${pad.keys?.join(", ") || "none"})`);
     }
+    // Its verdict comes after this write was answered as sent, so it has a key of its own: the answer `sent` would
+    // end the problem before the device said no.
+    const key = `${stateId}.press`;
+    const word = `${stateId.slice("remote.".length)} ${value}`;
+    const pressed: KeyPress = pad.press(value);
+    // A press that sent nothing is no press: neither accepted nor the end of a problem.
+    if (pressed === "unsent") {
+      return this.dropped(stateId, `${word} went nowhere`);
+    }
     void (async (): Promise<void> => {
       try {
-        await pad.press(value);
+        // Asked for before anything is awaited: the verdict belongs to THIS press, not to one made in the meantime.
+        await Promise.all([pressed, this.driver.pressed?.()]);
+        this.deps.problems.recovered(key, `browse: ${word} accepted`);
       } catch (e) {
-        this.deps.log.warn(`browse: ${stateId.slice("remote.".length)} ${value} failed: ${errText(e)}`);
+        this.failed(key, `browse: ${word} failed: ${errText(e)}`, e);
       }
     })();
     return "sent";
@@ -238,7 +256,7 @@ export class BrowseEngine {
             `${shown(value)} is not a source this device browses (${Object.keys(sources).join(", ")})`,
           );
         }
-        return this.start(`open ${value}`, async () => {
+        return this.start(stateId, `open ${value}`, async () => {
           await this.driver.open(value);
           this.deps.emit("player.browse.source", value);
         });
@@ -250,7 +268,7 @@ export class BrowseEngine {
         if (line === undefined) {
           return this.dropped(stateId, `${shown(value)} is no line of the window (1–${BROWSE_LINES})`);
         }
-        return this.step(`select line ${line}`, () => this.driver.select(line));
+        return this.step(stateId, `select line ${line}`, () => this.driver.select(line));
       }
       case "playLine": {
         const play = this.driver.playContainer?.bind(this.driver);
@@ -261,21 +279,21 @@ export class BrowseEngine {
         if (line === undefined) {
           return this.dropped(stateId, `${shown(value)} is no line of the window (1–${BROWSE_LINES})`);
         }
-        return this.step(`play line ${line}`, () => play(line));
+        return this.step(stateId, `play line ${line}`, () => play(line));
       }
       case "pageUp":
-        return this.step("page up", () => this.driver.pageUp());
+        return this.step(stateId, "page up", () => this.driver.pageUp());
       case "pageDown":
-        return this.step("page down", () => this.driver.pageDown());
+        return this.step(stateId, "page down", () => this.driver.pageDown());
       case "back":
-        return this.step("back", () => this.driver.back());
+        return this.step(stateId, "back", () => this.driver.back());
       case "home":
-        return this.step("home", () => this.driver.home());
+        return this.step(stateId, "home", () => this.driver.home());
       case "path":
         if (typeof value !== "string" || pathSegments(value).length === 0) {
           return this.dropped(stateId, `${shown(value)} names no menu entry`);
         }
-        return this.step(`path ${value}`, () => this.walkPath(value));
+        return this.step(stateId, `path ${value}`, () => this.walkPath(stateId, value));
       default:
         return this.dropped(stateId, "it is no control of the menu");
     }
@@ -299,14 +317,15 @@ export class BrowseEngine {
    * unseen —, so a failure is `unclear`, never `refused` or `unavailable`, which would hand the press on. The verdict
    * comes once the operation ran: a menu button falls back only after the device answered it (fleet suite D9 with GV-13).
    *
+   * @param stateId the written datapoint
    * @param what the operation, for the log lines
    * @param op the operation
    * @returns `sent` once every step was taken, `unclear` when one failed, `unavailable` when the connection closed first
    */
-  private start(what: string, op: () => Promise<void> | void | "unopened"): Promise<WriteOutcome> {
+  private start(stateId: string, what: string, op: () => Operation): Promise<WriteOutcome> {
     this.pending++;
     this.deps.emit("player.browse.busy", true);
-    const ran = this.queue.then(() => this.run(what, op));
+    const ran = this.queue.then(() => this.run(stateId, what, op));
     this.queue = ran;
     return ran;
   }
@@ -316,40 +335,63 @@ export class BrowseEngine {
    * it would send nothing, and a press that sent nothing is no press (GV-13: confirmed with nothing sent, inventory run
    * 2026-10-22).
    *
+   * @param stateId the written datapoint
    * @param what the operation, for the log lines
    * @param op the step
    * @returns what became of it (see {@link start}), `unavailable` without an open menu
    */
-  private step(what: string, op: () => Promise<void> | void): Promise<WriteOutcome> {
-    return this.start(what, () => (this.driver.isOpen?.() === false ? "unopened" : op()));
+  private step(stateId: string, what: string, op: () => Operation): Promise<WriteOutcome> {
+    return this.start(stateId, what, () => (this.driver.isOpen?.() === false ? "unopened" : op()));
   }
 
   /**
-   * Run a queued operation to its end — with the device's verdict on every step it sent. Failures land in the log as
-   * warnings: a user action failing must be visible.
+   * Run a queued operation to its end — with the device's verdict on every step it sent. A step the device refused is
+   * said once ({@link failed}): a user action failing must be visible. The handle ends the problem with the next `sent`.
    *
+   * @param stateId the written datapoint
    * @param what the operation, for the log line
    * @param op the operation to run
    * @returns what became of the operation (see {@link start})
    */
-  private async run(what: string, op: () => Promise<void> | void | "unopened"): Promise<WriteOutcome> {
+  private async run(stateId: string, what: string, op: () => Operation): Promise<WriteOutcome> {
     try {
       if (this.closed) {
         return this.dropped(`browse: ${what}`, "the connection is closing");
       }
-      if ((await op()) === "unopened") {
+      const ended = await op();
+      if (ended === "unopened") {
         return this.dropped(`browse: ${what}`, "no menu is open — player.browse.source opens one");
+      }
+      if (ended === "aborted") {
+        return "unclear";
       }
       await this.driver.settled?.();
       return "sent";
     } catch (e) {
-      this.deps.log.warn(`browse: ${what} failed: ${errText(e)}`);
+      this.failed(stateId, `browse: ${what} failed: ${errText(e)}`, e);
       return "unclear";
     } finally {
       this.pending--;
       if (!this.closed && this.pending === 0) {
         this.deps.emit("player.browse.busy", false);
       }
+    }
+  }
+
+  /**
+   * Say that an operation failed: the device's no once per reason, a request nobody answered at debug — an outage is a
+   * state (#662).
+   *
+   * @param key the problem's key
+   * @param text the line
+   * @param e the error the operation ended with
+   */
+  private failed(key: string, text: string, e: unknown): void {
+    const refusal = refusalReason(e);
+    if (refusal === undefined) {
+      this.deps.log.debug(text);
+    } else {
+      this.deps.problems.report(key, text, refusal);
     }
   }
 
@@ -380,21 +422,25 @@ export class BrowseEngine {
    * (searching the level page by page) — the one-write navigation for scripts and scenes.
    * The final segment behaves like any selection: a folder opens, a playable item starts.
    *
+   * @param stateId the written datapoint
    * @param path the path, e.g. `Bookmarks>Radio Paradise`
+   * @returns `aborted` when the walk ended before its last entry
    */
-  private async walkPath(path: string): Promise<void> {
+  private async walkPath(stateId: string, path: string): Promise<"aborted" | undefined> {
+    const aborted = (reason: string, kind = reason): "aborted" => {
+      this.deps.problems.report(stateId, `browse: path "${path}" aborted — ${reason}`, kind);
+      return "aborted";
+    };
     const segments = pathSegments(path);
     const version = this.windowVersion;
     await this.driver.home();
     if (!(await this.waitForWindow(version))) {
-      this.deps.log.warn(`browse: path "${path}" aborted — the menu root did not load`);
-      return;
+      return aborted("the menu root did not load");
     }
     for (const [index, segment] of segments.entries()) {
       const found = await this.findAndSelect(segment);
       if ("failed" in found) {
-        this.deps.log.warn(`browse: path "${path}" aborted — ${found.failed}`);
-        return;
+        return aborted(found.failed, found.kind);
       }
       // Wait for the next level against the version from BEFORE the select: a pull driver (XML,
       // MusicCast) renders the new window inside select() itself, so a version read afterwards
@@ -403,10 +449,10 @@ export class BrowseEngine {
       // A level that does not load ends the walk: the next segment searched in the window still standing picked its
       // line in the PARENT menu — another entry than the one named (review 2026-10-05, A22).
       if (index < segments.length - 1 && !(await this.waitForWindow(found.before))) {
-        this.deps.log.warn(`browse: path "${path}" aborted — "${segment}" did not open`);
-        return;
+        return aborted(`"${segment}" did not open`, "an entry did not open");
       }
     }
+    return undefined;
   }
 
   /**
@@ -422,7 +468,10 @@ export class BrowseEngine {
    * @returns the window version from before the select, or why the search ended without one
    */
   private async findAndSelect(text: string): Promise<SegmentSearch> {
-    const silent = { failed: `the menu stopped answering while "${text}" was searched` };
+    const silent = {
+      failed: `the menu stopped answering while "${text}" was searched`,
+      kind: "the menu stopped answering",
+    };
     if (!(await this.toFirstPage())) {
       return silent;
     }

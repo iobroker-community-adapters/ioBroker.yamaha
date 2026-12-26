@@ -205,10 +205,12 @@ describe("XmlDeviceController", () => {
     await s.controller.start();
     await expect(Promise.resolve(s.controller.handleWrite("power", false))).resolves.toBe("sent");
     s.client.sendError = new XmlRefusalError("<Main_Zone>", 3);
-    await expect(Promise.resolve(s.controller.handleWrite("power", true))).resolves.toBe("refused");
+    await expect(Promise.resolve(s.controller.handleWrite("power", true))).resolves.toEqual({ refused: "RC=3" });
     // An HTTP answer outside 2xx is the device saying no as well (review 2026-10-05, E).
     s.client.sendError = new HttpStatusError("device refused the request (HTTP 400)", 400);
-    await expect(Promise.resolve(s.controller.handleWrite("power", true))).resolves.toBe("refused");
+    await expect(Promise.resolve(s.controller.handleWrite("power", true))).resolves.toEqual({ refused: "HTTP 400" });
+    // The reason goes up; the one warning is the handle's (#662).
+    expect(s.warnings).toEqual([]);
     // The TYPE decides, not the words of the message: an error that merely reads like a refusal is no answer.
     s.client.sendError = new Error("device refused — but nothing answered");
     await expect(Promise.resolve(s.controller.handleWrite("power", true))).resolves.toBe("unavailable");
@@ -362,15 +364,18 @@ describe("XmlDeviceController", () => {
     try {
       s.client.statuses.Main_Zone = { power: false, volume: 12 };
       s.breakAcks.on = true;
-      void s.controller.handleWrite("power", true);
-      await flush();
-      await flush();
+      for (let i = 0; i < 2; i++) {
+        void s.controller.handleWrite("power", true);
+        await flush();
+        await flush();
+      }
     } finally {
       process.off("unhandledRejection", onRejection);
       s.breakAcks.on = false;
     }
     expect(rejections).toEqual([]);
-    expect(s.warnings.some(line => line.includes("could not apply the main status"))).toBe(true);
+    // Once for both: the poll meets the same failure every minute (#662).
+    expect(s.warnings.filter(line => line.includes("could not apply the main status"))).toHaveLength(1);
   });
 
   test("keepalive polls the live zones", async () => {

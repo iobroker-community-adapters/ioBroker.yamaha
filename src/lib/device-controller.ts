@@ -26,6 +26,7 @@ import { routeTunerWrite } from "./ynca/tuner-route";
 import type { StatesResolver } from "./catalog/build-objects";
 import type { YncaSubunitCache } from "./ynca/subunit-cache";
 import { outcomeOf, type YncaClientLike } from "./ynca/client-like";
+import { problemLog, type ProblemLog } from "./problem-log";
 import { NAME_FUNC, YncaShapeReader } from "./ynca/shape-reader";
 import { YncaPlayerRouter } from "./ynca/player-router";
 import { POWER_ON_SETTLED_MS, YncaMenus } from "./ynca/menus";
@@ -128,6 +129,8 @@ export interface ControllerDeps extends ControllerDepsBase {
  * separate, gated steps.
  */
 export class YncaDeviceController {
+  /** What goes wrong with this device, each said once. */
+  private readonly problems: ProblemLog;
   /** The menus (browse surface, pads) and the proofs they rest on. */
   private readonly menus: YncaMenus;
   /**
@@ -199,6 +202,7 @@ export class YncaDeviceController {
       log: deps.log,
     });
     this.menus = new YncaMenus(deviceId, deps);
+    this.problems = problemLog(deviceId, deps.log, deps.once);
   }
 
   /**
@@ -270,15 +274,17 @@ export class YncaDeviceController {
       if (Object.keys(capabilities.subunits).length === 0) {
         this.deps.log.debug(`${this.deviceId}: answered nothing — creating no objects`);
       } else {
-        this.deps.log.warn(`${this.deviceId}: no capabilities reported — creating no objects`);
+        this.problems.report("ynca", "no capabilities reported over YNCA — creating no objects");
       }
       return false;
     }
+    this.problems.recovered("ynca", "capabilities reported over YNCA");
     // A user command the device rejects must leave a trace: @RESTRICTED (not allowed /
     // not possible right now) and @UNDEFINED (unknown on this model) were silently
     // dropped before — the class of invisible failures behind #615.
     this.deps.client.onRefusal((command, verdict) => {
-      this.deps.log.warn(`${this.deviceId}: device refused "${command}" (@${verdict.toUpperCase()})`);
+      // Debug: the warning is the handle's, once no protocol took the command (#662).
+      this.deps.log.debug(`${this.deviceId}: device refused "${command}" (@${verdict.toUpperCase()})`);
       this.restoreRefused(command);
       // A pad key the device does not know: the dialect may be wrong — the menus ask again.
       this.menus.onRefused(command, verdict);

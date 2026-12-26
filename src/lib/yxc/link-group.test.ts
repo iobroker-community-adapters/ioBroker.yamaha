@@ -2,7 +2,7 @@ import { LinkGroup } from "./link-group";
 import { distributionSummary } from "./distribution";
 import type { YxcClientLike } from "./client-contract";
 import { CommandGate } from "../lifecycle/command-gate";
-import { YxcRefusalError } from "./http-client";
+import { YxcRefusalError, YxcTransportError } from "./http-client";
 import wx30 from "./__fixtures__/WX30_317_208.json";
 
 const flush = async (rounds = 20): Promise<void> => {
@@ -86,6 +86,8 @@ function server(
   extra: Record<string, (args: unknown[]) => unknown> = {},
 ): {
   group: LinkGroup;
+  /** The problems said, as `key: text`. */
+  said: string[];
   calls: Call[];
   state: { groupId: string; roster: string[]; status: string };
   gate: CommandGate;
@@ -117,6 +119,7 @@ function server(
     },
     ...extra,
   });
+  const said: string[] = [];
   let dist = distributionSummary(undefined);
   const group = new LinkGroup({
     deviceId: "living",
@@ -126,6 +129,7 @@ function server(
     host: "10.0.0.1",
     gate,
     log: { debug: () => {}, info: () => {}, warn: () => {} },
+    problems: { report: (key, text) => void said.push(`${key}: ${text}`), recovered: () => {} },
     refresh: async () => {
       dist = distributionSummary(await client.getDistributionInfo());
       return dist;
@@ -133,7 +137,7 @@ function server(
     summary: () => dist,
     features: () => ({ version: 2, compatibleClients: [2] }),
   });
-  return { group, calls, state, gate };
+  return { group, said, calls, state, gate };
 }
 
 describe("LinkGroup — one change at a time (review 2026-10-05, A14)", () => {
@@ -222,6 +226,7 @@ describe("LinkGroup — one change at a time (review 2026-10-05, A14)", () => {
       client,
       gate: manualGate().gate,
       log: { debug: () => {}, info: () => {}, warn: () => {} },
+      problems: { report: () => {}, recovered: () => {} },
       refresh: async () => {
         dist = distributionSummary(await client.getDistributionInfo());
         return dist;
@@ -246,24 +251,56 @@ describe("LinkGroup — a failed change says whether the device refused or did n
 
   test("a link a partner refuses is refused; one it does not answer is unavailable", async () => {
     for (const [reply, outcome] of [
-      [refused, "refused"],
+      [refused, { refused: "response_code 3: Invalid Request" }],
       [silent, "unavailable"],
     ] as const) {
       const calls: Call[] = [];
       const kitchen = recording("kitchen", calls, { getFeatures: () => wx30, setClientInfo: reply });
       const s = server({ "10.0.0.3": kitchen });
-      expect(await s.group.link("10.0.0.3"), outcome).toBe(outcome);
+      expect(await s.group.link("10.0.0.3")).toEqual(outcome);
     }
   });
 
   test("leaving the group: refused or unavailable as the server answered", async () => {
     for (const [reply, outcome] of [
-      [refused, "refused"],
+      [refused, { refused: "response_code 3: Invalid Request" }],
       [silent, "unavailable"],
     ] as const) {
       const s = server({}, undefined, { stopDistribution: reply });
       s.state.groupId = "abc";
-      expect(await s.group.leave(), outcome).toBe(outcome);
+      expect(await s.group.leave()).toEqual(outcome);
     }
+  });
+});
+
+// The read-back stands outside the change's own error path: a server that falls silent there is an outage (#662).
+describe("LinkGroup — a read-back that fails", () => {
+  test.each([
+    ["nobody answered: no warning", new YxcTransportError("/dist/getDistributionInfo", new Error("ETIMEDOUT")), 0],
+    ["anything else is said", new Error("database closed"), 1],
+  ])("%s", async (_name, error, lines) => {
+    const s = server({}, undefined, {
+      getDistributionInfo: () => {
+        throw error;
+      },
+    });
+    expect(await s.group.rename("Party")).toBe("unavailable");
+    expect(s.said).toHaveLength(lines);
+  });
+});
+
+// #662: a target that cannot be linked is no refusal of the device — the group says it, under the datapoint written.
+describe("LinkGroup — what the adapter itself cannot link", () => {
+  test("an unknown device and one of another MusicCast Link version are said, with the target", async () => {
+    const old = recording("kitchen", [], {
+      getFeatures: () => ({ zone: [{ id: "main" }], distribution: { version: 1 } }),
+    });
+    const s = server({ "10.0.0.3": old });
+    expect(await s.group.link("10.0.0.9")).toBe("unavailable");
+    expect(await s.group.link("10.0.0.3")).toBe("unavailable");
+    expect(s.said).toEqual([
+      "multiroom.group.linkDevice: cannot link 10.0.0.9 — not a known device",
+      expect.stringMatching(/^multiroom\.group\.linkDevice: cannot link 10\.0\.0\.3 — its MusicCast Link version 1 /),
+    ]);
   });
 });

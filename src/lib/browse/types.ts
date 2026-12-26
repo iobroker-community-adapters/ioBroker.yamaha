@@ -56,6 +56,12 @@ export interface BrowseWindow {
 }
 
 /**
+ * What pressing a pad key came to: `unsent` when nothing went out (no menu open, connection closed, no such key) — said
+ * at once, so the press is never taken for one the device accepted.
+ */
+export type KeyPress = Promise<void> | void | "unsent";
+
+/**
  * The per-transport list operations behind the engine. Every method may be async;
  * the driver reports fresh windows through the engine's `onWindow` (pull transports
  * fetch after each operation, YNCA also receives unsolicited auto-feedback).
@@ -97,19 +103,26 @@ export interface BrowseDriver {
    */
   cursorValues?: readonly string[];
   /**
+   * The device's verdict on the pad key just pressed, for a driver whose keys go out unjudged — asked right behind the
+   * press; rejects when the device did not take it.
+   */
+  pressed?(): Promise<void>;
+  /**
    * Press a cursor key.
    *
    * @param value one of {@link cursorValues}
+   * @returns `unsent` when nothing went out
    */
-  cursor?(value: string): Promise<void> | void;
+  cursor?(value: string): KeyPress;
   /** The menu keys this transport supports, from {@link MENU_VALUES} — absent where it has none. */
   menuValues?: readonly string[];
   /**
    * Press a menu key.
    *
    * @param value one of {@link menuValues}
+   * @returns `unsent` when nothing went out
    */
-  menu?(value: string): Promise<void> | void;
+  menu?(value: string): KeyPress;
 }
 
 /**

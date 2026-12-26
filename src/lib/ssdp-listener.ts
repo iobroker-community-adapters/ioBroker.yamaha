@@ -1,5 +1,7 @@
 import { createSocket, type Socket } from "node:dgram";
 import { errText } from "./err-text";
+import type { LogOnce } from "./log-once";
+import { logOnceOn } from "./problem-log";
 import { ssdpHeader } from "./ssdp-header";
 
 /**
@@ -74,11 +76,14 @@ export interface SsdpListenerDeps {
 export class SsdpListener {
   private socket: Socket | undefined;
   private failed = false;
+  private readonly once: LogOnce;
 
   /**
    * @param deps interfaces, log and the alive callback
    */
-  public constructor(private readonly deps: SsdpListenerDeps) {}
+  public constructor(private readonly deps: SsdpListenerDeps) {
+    this.once = logOnceOn(deps.log);
+  }
 
   /**
    * Bind on 1900 and join the group. Rejects on a bind error — the caller decides what the
@@ -160,7 +165,10 @@ export class SsdpListener {
       this.deps.onAlive(notify, address);
     } catch (e) {
       // The callback is the adapter's; a throw there must not end the socket's message loop.
-      this.deps.log.warn(`SSDP listener: alive from ${address} not handled (${errText(e)})`);
+      // Once per reason: every device on the network announces itself again and again.
+      this.once.report("alive", `SSDP listener: alive from ${address} not handled (${errText(e)})`, {
+        kind: errText(e),
+      });
     }
   }
 }

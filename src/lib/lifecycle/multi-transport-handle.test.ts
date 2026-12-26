@@ -1,3 +1,5 @@
+import type { LogOnce } from "../log-once";
+import { logOnceOn } from "../problem-log";
 import { TrafficRecorder } from "../diagnostics/traffic-recorder";
 import {
   MultiTransportHandle,
@@ -1726,5 +1728,206 @@ describe("a pressed button falls back to false once the device answered it (flee
     const { confirmed, press } = pressSetup(outcome);
     await press();
     expect(confirmed).toEqual([]);
+  });
+});
+
+// Issue #662: a script wrote `volume` every five minutes to a receiver in standby. Every protocol refused it, each wrote
+// its own warning, every time — three lines per command.
+describe("MultiTransportHandle — a command the device refuses is said once (#662)", () => {
+  const flush = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
+  const level = (id: string): ObjectDef => state(id, id, { unit: "dB" });
+  const onOff = (id: string): ObjectDef => state(id, id, { type: "boolean", role: "switch.power" });
+  const GUARDED: WriteOutcome = { refused: "response_code 5: Guarded" };
+  const RESTRICTED: WriteOutcome = { refused: "@RESTRICTED" };
+  const RC4: WriteOutcome = { refused: "RC=4" };
+
+  /**
+   * A device on all three protocols whose log is read by level.
+   *
+   * @param outcomes what each protocol makes of a command
+   * @param values the values the MusicCast connection last reported
+   * @param once what was already said, shared with another connection of the device
+   */
+  async function refusing(
+    outcomes: [WriteOutcome, WriteOutcome, WriteOutcome],
+    values: Record<string, boolean> = {},
+    once?: LogOnce,
+  ): Promise<{
+    conns: Array<ReturnType<typeof fakeConn>>;
+    said: Record<"debug" | "info" | "warn", string[]>;
+    write: (id: string, value: unknown) => Promise<void>;
+  }> {
+    const objects = [onOff("power"), level("volume"), onOff("multiroom.zone2.power"), level("multiroom.zone2.volume")];
+    const conns = (["yxc", "ynca", "xml"] as const).map((transport, i) =>
+      Object.assign(fakeConn(transport, objects), { outcome: outcomes[i] }),
+    );
+    Object.assign(conns[0], { reported: (id: string) => values[id] });
+    const said = { debug: [] as string[], info: [] as string[], warn: [] as string[] };
+    const handle = new MultiTransportHandle("living", conns, {
+      upsertObject: () => Promise.resolve(),
+      log: {
+        debug: m => void said.debug.push(m),
+        info: m => void said.info.push(m),
+        warn: m => void said.warn.push(m),
+      },
+      once,
+    });
+    await handle.start();
+    said.debug.length = said.info.length = said.warn.length = 0;
+    return {
+      conns,
+      said,
+      write: async (id, value) => {
+        handle.handleStateChange(`living.${id}`, false, value);
+        await flush();
+      },
+    };
+  }
+
+  test("three refusals make one warning, with the reason of the most modern protocol", async () => {
+    const s = await refusing([GUARDED, RESTRICTED, RC4]);
+    await s.write("volume", -47);
+    expect(s.conns.map(conn => conn.writes)).toEqual(Array(3).fill([{ id: "volume", value: -47 }]));
+    expect(s.said.warn).toEqual(["living: the device refused volume = -47 (response_code 5: Guarded)"]);
+    // Every single refusal keeps its trace.
+    expect(s.said.debug).toEqual(
+      expect.arrayContaining([
+        "living: yxc refused volume = -47 (response_code 5: Guarded)",
+        "living: ynca refused volume = -47 (@RESTRICTED)",
+        "living: xml refused volume = -47 (RC=4)",
+      ]),
+    );
+  });
+
+  test("the same refusal again stays at debug, also for another value", async () => {
+    const s = await refusing([GUARDED, RESTRICTED, RC4]);
+    await s.write("volume", -47);
+    s.said.debug.length = 0;
+    await s.write("volume", -47);
+    await s.write("volume", -46);
+    expect(s.said.warn).toHaveLength(1);
+    expect(s.said.debug).toContain("living: the device refused volume = -47 (response_code 5: Guarded)");
+    expect(s.said.debug).toContain("living: the device refused volume = -46 (response_code 5: Guarded)");
+  });
+
+  test("another reason and another datapoint warn anew", async () => {
+    const s = await refusing([GUARDED, RESTRICTED, RC4]);
+    await s.write("volume", -47);
+    s.conns[0].outcome = { refused: "response_code 4: Invalid Parameter" };
+    await s.write("volume", -47);
+    await s.write("multiroom.zone2.volume", -47);
+    expect(s.said.warn).toEqual([
+      "living: the device refused volume = -47 (response_code 5: Guarded)",
+      "living: the device refused volume = -47 (response_code 4: Invalid Parameter)",
+      "living: the device refused multiroom.zone2.volume = -47 (response_code 4: Invalid Parameter)",
+    ]);
+  });
+
+  test("no warning when a later protocol takes the command", async () => {
+    const s = await refusing([GUARDED, RESTRICTED, "sent"]);
+    await s.write("volume", -47);
+    expect(s.conns[2].writes).toEqual([{ id: "volume", value: -47 }]);
+    expect(s.said.warn).toEqual([]);
+    expect(s.said.info).toEqual([]);
+  });
+
+  test("no answer on any protocol is an outage: no warning", async () => {
+    const s = await refusing(["unavailable", "unavailable", "unavailable"]);
+    await s.write("volume", -47);
+    expect(s.said.warn).toEqual([]);
+  });
+
+  test("one refusal among protocols that did not answer counts", async () => {
+    const s = await refusing(["unavailable", RESTRICTED, "unavailable"]);
+    await s.write("volume", -47);
+    expect(s.said.warn).toEqual(["living: the device refused volume = -47 (@RESTRICTED)"]);
+  });
+
+  test("the accepted command after it writes one info line, and the next refusal warns again", async () => {
+    const s = await refusing([GUARDED, RESTRICTED, RC4]);
+    await s.write("volume", -47);
+    s.conns[0].outcome = "sent";
+    await s.write("volume", -30);
+    await s.write("volume", -31);
+    expect(s.said.info).toEqual(["living: the device accepted volume = -30"]);
+    s.conns[0].outcome = GUARDED;
+    await s.write("volume", -47);
+    expect(s.said.warn).toHaveLength(2);
+  });
+
+  test("an unclear answer neither warns nor ends the problem", async () => {
+    const s = await refusing([GUARDED, RESTRICTED, RC4]);
+    await s.write("volume", -47);
+    s.conns[0].outcome = "unclear";
+    await s.write("volume", -47);
+    expect(s.said.info).toEqual([]);
+    s.conns[0].outcome = GUARDED;
+    await s.write("volume", -47);
+    expect(s.said.warn).toHaveLength(1);
+  });
+
+  test("says that the zone is switched off when it is — the write's own zone", async () => {
+    const s = await refusing([GUARDED, RESTRICTED, RC4], { power: false, "multiroom.zone2.power": true });
+    await s.write("volume", -47);
+    await s.write("multiroom.zone2.volume", -47);
+    // Switching it on cannot be refused because it is off.
+    await s.write("power", true);
+    expect(s.said.warn).toEqual([
+      "living: the device refused volume = -47 (response_code 5: Guarded) — the main zone is switched off",
+      "living: the device refused multiroom.zone2.volume = -47 (response_code 5: Guarded)",
+      "living: the device refused power = true (response_code 5: Guarded)",
+    ]);
+    const other = await refusing([GUARDED, RESTRICTED, RC4], { power: true, "multiroom.zone2.power": false });
+    await other.write("multiroom.zone2.volume", -47);
+    expect(other.said.warn).toEqual([
+      "living: the device refused multiroom.zone2.volume = -47 (response_code 5: Guarded) — the zone is switched off",
+    ]);
+  });
+
+  test("the owner of `power` decides whether it is off; another protocol only where the owner said nothing", async () => {
+    const s = await refusing([GUARDED, RESTRICTED, RC4], { power: true });
+    Object.assign(s.conns[2], { reported: () => false });
+    await s.write("volume", -47);
+    expect(s.said.warn).toEqual(["living: the device refused volume = -47 (response_code 5: Guarded)"]);
+    Object.assign(s.conns[0], { reported: () => undefined });
+    await s.write("volume", -47);
+    expect(s.said.warn.at(-1)).toMatch(/the main zone is switched off$/);
+  });
+
+  test("the refusal under another power state is news", async () => {
+    const values = { power: false };
+    const s = await refusing([GUARDED, RESTRICTED, RC4], values);
+    await s.write("volume", -47);
+    values.power = true;
+    await s.write("volume", -47);
+    expect(s.said.warn).toHaveLength(2);
+  });
+
+  test("a device that reconnects does not say it again", async () => {
+    const warned: string[] = [];
+    const once = logOnceOn({ ...silentLog, warn: m => void warned.push(m) });
+    for (let connection = 0; connection < 2; connection++) {
+      const s = await refusing([GUARDED, RESTRICTED, RC4], {}, once);
+      await s.write("volume", -47);
+    }
+    expect(warned).toHaveLength(1);
+  });
+
+  test("the diagnostics trail keeps the plain outcome, and a refused button falls back", async () => {
+    const recorder = new TrafficRecorder();
+    const ynca = fakeConn("ynca", [state("scene.recall", "Scene", { type: "boolean", role: "button", read: false })]);
+    ynca.outcome = RESTRICTED;
+    const confirmed: string[] = [];
+    const handle = new MultiTransportHandle("living", [ynca], {
+      upsertObject: () => Promise.resolve(),
+      log: silentLog,
+      recorder,
+      confirmPress: id => void confirmed.push(id),
+    });
+    await handle.start();
+    handle.handleStateChange("living.scene.recall", false, true);
+    await flush();
+    expect(recorder.snapshot().commands.at(-1)?.attempts).toEqual([{ transport: "ynca", outcome: "refused" }]);
+    expect(confirmed).toEqual(["scene.recall"]);
   });
 });

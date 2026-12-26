@@ -214,7 +214,9 @@ added again — it is on the exclusion list until you either add it by hand or t
 
 **A refused command shows up in the log.** If a receiver rejects something — a scene its
 generation does not support, a function that is unavailable in standby — you will find it as
-a warning in the adapter log instead of nothing happening silently. A MusicCast device's answer
+a warning in the adapter log instead of nothing happening silently. It names the command and the
+device's reason and appears once; the same refusal again only goes to the debug log, until the
+device accepts the command again. A MusicCast device's answer
 comes with its meaning, e.g. `Guarded` for "not possible in the current state". The datapoint
 then shows the device's value again.
 

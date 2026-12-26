@@ -1,3 +1,4 @@
+import { problemLog } from "../problem-log";
 import { yxcListLanguage, YxcBrowseDriver } from "./yxc-browse-driver";
 import { BrowseEngine } from "./browse-engine";
 import type { BrowseWindow } from "./types";
@@ -227,9 +228,11 @@ describe("YxcBrowseDriver", () => {
       ["net_radio"],
     );
     const warns: string[] = [];
+    const log = { debug: () => undefined, info: () => undefined, warn: (line: string) => void warns.push(line) };
     const engine = new BrowseEngine(driver, {
       emit: () => undefined,
-      log: { debug: () => undefined, info: () => undefined, warn: (line: string) => void warns.push(line) },
+      log,
+      problems: problemLog("living", log),
       delay: ms => new Promise(resolve => setTimeout(resolve, Math.min(ms, 5))),
     });
     driver.attach(engine);

@@ -435,7 +435,9 @@ describe("YxcDeviceController", () => {
     await s.controller.start();
     await expect(Promise.resolve(s.controller.handleWrite("power", true))).resolves.toBe("sent");
     s.client.failWrites = new YxcRefusalError("/main/setPower", 3);
-    await expect(Promise.resolve(s.controller.handleWrite("power", false))).resolves.toBe("refused");
+    await expect(Promise.resolve(s.controller.handleWrite("power", false))).resolves.toEqual({
+      refused: "response_code 3: Invalid Request",
+    });
     s.client.failWrites = new YxcTransportError("/main/setPower", new Error("timeout"));
     await expect(Promise.resolve(s.controller.handleWrite("power", true))).resolves.toBe("unavailable");
   });
@@ -583,7 +585,8 @@ describe("YxcDeviceController", () => {
       await flush();
     }
     s.breakAcks.on = false;
-    expect(s.warnings.some(line => line.includes("could not apply the main status"))).toBe(true);
+    // Four polls failed the same way: said once (#662).
+    expect(s.warnings.filter(line => line.includes("could not apply the main status"))).toHaveLength(1);
     expect(drops, "a database hiccup disconnected a reachable receiver").toEqual([]);
   });
 
@@ -1560,9 +1563,25 @@ describe("YxcDeviceController", () => {
     await flush();
     expect(s.client.calls.map(c => c.method)).toEqual(["power", "getStatus"]);
     expect(s.acks).toContainEqual({ id: "living.power", value: false });
-    expect(s.warnings).toEqual([
+    // The warning is the handle's, once no protocol took the write (#662); here stays the trace.
+    expect(s.warnings).toEqual([]);
+    expect(s.debugs).toContain(
       "living: write to power failed: device refused /main/setPower?power=on (response_code 5: Guarded)",
-    ]);
+    );
+  });
+
+  // Nobody answered: an outage is a state, the handle warns about refusals only (#662).
+  test("a write nobody answered stays at debug, a zone's and a device-wide one", async () => {
+    const s = setup(wx10, ysp, {}, () => true);
+    s.client.funcStatus = { response_code: 0, auto_power_standby: true };
+    await s.controller.start();
+    s.client.failWrites = new YxcTransportError("/x", new Error("timeout"));
+    for (const id of ["power", "advanced.autoPowerStandby"]) {
+      s.debugs.length = 0;
+      expect(await s.controller.handleWrite(id, false)).toBe("unavailable");
+      expect(s.debugs.some(line => line.includes(id) && line.includes("timeout"))).toBe(true);
+    }
+    expect(s.warnings).toEqual([]);
   });
 
   test("a refused device-wide setting is read back too", async () => {
@@ -2457,20 +2476,14 @@ describe("YxcDeviceController equalizer cache seeding (audit 2026-09-02)", () =>
     const features = { zone: [{ id: "main", func_list: ["power", "equalizer"] }] };
     // The device's first status carries only one band (fields it deems unchanged are omitted).
     const s = setup(features, { power: "on", equalizer: { mid: 9 } });
-    const warnings: string[] = [];
-    (s.controller as unknown as { deps: { log: { debug(): void; info(): void; warn(m: string): void } } }).deps.log = {
-      ...silentLog,
-      warn: (m: string) => warnings.push(m),
-    };
     await s.controller.start();
     s.client.calls.length = 0;
-    void s.controller.handleWrite("sound.equalizer.low", 7);
-    await flush();
+    expect(await s.controller.handleWrite("sound.equalizer.low", 7)).toBe("unavailable");
     // Seeding the cache with {low: 0, mid: 9, high: 0} would have sent setEqualizer(7, 9, 0):
     // the user's high band flattened to 0 dB — exactly what the write path's own guard
-    // exists to prevent. Without a complete triple the write is refused, visibly.
+    // exists to prevent. Without a complete triple nothing is sent, with its trace.
     expect(s.client.calls.some(c => c.method === "setEqualizer")).toBe(false);
-    expect(warnings.some(w => w.includes("has not reported its equalizer bands"))).toBe(true);
+    expect(s.debugs.some(w => w.includes("has not reported its equalizer bands"))).toBe(true);
   });
 
   test("a complete first status seeds the cache; later partial statuses merge into it", async () => {
@@ -2677,6 +2690,25 @@ describe("YxcDeviceController push signals", () => {
     s.fire.push?.({ netusb: { preset_control: { type: "store", num: 4, result: "error" } } });
     await flush();
     expect(s.warnings).toHaveLength(1);
+  });
+
+  // The device's verdict comes after the write was answered as sent: the favourite has its own memory (#662).
+  test("a favourite that keeps failing is said once, and a recalled one ends it", async () => {
+    const s = await started();
+    const recall = async (num: number, result: string): Promise<void> => {
+      void s.controller.handleWrite("player.netPlayer.preset", num);
+      await flush();
+      s.fire.push?.({ netusb: { preset_control: { type: "recall", num, result } } });
+      await flush();
+    };
+    await recall(4, "empty");
+    await recall(5, "empty");
+    expect(s.warnings).toEqual(["living: favourite 4 could not be recalled (empty)"]);
+    await recall(5, "not_found");
+    expect(s.warnings).toHaveLength(2);
+    await recall(1, "success");
+    await recall(5, "not_found");
+    expect(s.warnings).toHaveLength(3);
   });
 
   test("the disc drive's state comes from the push itself", async () => {
@@ -3114,17 +3146,21 @@ describe("every write says what became of it (review 2026-10-05, A3/A46)", () =>
   };
 
   test.each([
-    ["refused", new YxcRefusalError("/system/setPartyMode?enable=true", 3), "refused"],
+    [
+      "refused",
+      new YxcRefusalError("/system/setPartyMode?enable=true", 3),
+      { refused: "response_code 3: Invalid Request" },
+    ],
     [
       "answered with an HTTP error",
       new HttpStatusError("device refused /system/setPartyMode (HTTP 503)", 503),
-      "refused",
+      { refused: "HTTP 503" },
     ],
     ["unanswered", new YxcTransportError("/system/setPartyMode", new Error("timeout")), "unavailable"],
   ] as const)("a device-wide setting %s says so, like a zone setting", async (_label, failure, expected) => {
     const s = await withSettings(failure);
     for (const id of ["multiroom.party", "hdmi.out1", "advanced.speakers.speakerA", "mute"]) {
-      expect(await s.controller.handleWrite(id, true), id).toBe(expected);
+      expect(await s.controller.handleWrite(id, true), id).toEqual(expected);
     }
   });
 
@@ -3144,7 +3180,7 @@ describe("every write says what became of it (review 2026-10-05, A3/A46)", () =>
     s.controller.onDrop(() => dropped++);
     s.client.failWrites = new HttpStatusError("device refused /main/setPower?power=standby (HTTP 503)", 503);
     s.client.calls.length = 0;
-    expect(await s.controller.handleWrite("power", false)).toBe("refused");
+    expect(await s.controller.handleWrite("power", false)).toEqual({ refused: "HTTP 503" });
     await flush();
     expect(s.client.calls.map(c => c.method)).toEqual(["power", "getStatus"]);
     expect(dropped).toBe(0);
@@ -3248,7 +3284,9 @@ describe("every write says what became of it (review 2026-10-05, A3/A46)", () =>
     expect(await s.controller.handleWrite("multiroom.group.name", "Wohnzimmer")).toBe("sent");
     expect(await s.controller.handleWrite("multiroom.group.leave", true)).toBe("sent");
     s.client.failWrites = new YxcRefusalError("/dist/setGroupName", 5);
-    expect(await s.controller.handleWrite("multiroom.group.name", "Küche")).toBe("refused");
+    expect(await s.controller.handleWrite("multiroom.group.name", "Küche")).toEqual({
+      refused: "response_code 5: Guarded",
+    });
   });
 });
 

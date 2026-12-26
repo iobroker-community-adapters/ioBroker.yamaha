@@ -19,8 +19,16 @@ const PRESS_WINDOW_MS = 15_000;
 /** How long the held presses are watched for a verdict. */
 const HELD_MS = 2_000;
 
+/**
+ * An outcome's name — a refusal carries its reason.
+ *
+ * @param outcome what became of a press
+ * @returns the name
+ */
+const nameOf = (outcome: WriteOutcome): string => (typeof outcome === "object" ? "refused" : outcome);
+
 /** The verdicts after which the handle sets the button back (`MultiTransportHandle.routeWrite`). */
-const ANSWERED: ReadonlySet<WriteOutcome> = new Set<WriteOutcome>(["sent", "refused"]);
+const ANSWERED: ReadonlySet<string> = new Set(["sent", "refused"]);
 
 describe("every button of a receiver pressed at once", () => {
   let devices: FixtureDevice[] = [];
@@ -47,7 +55,7 @@ describe("every button of a receiver pressed at once", () => {
             const outcomes = await Promise.all(buttons.map(id => adapter.handleWrite(id, true)));
             const took = Date.now() - started;
             const tally = outcomes.reduce<Record<string, number>>((counts, outcome) => {
-              counts[String(outcome)] = (counts[String(outcome)] ?? 0) + 1;
+              counts[nameOf(outcome)] = (counts[nameOf(outcome)] ?? 0) + 1;
               return counts;
             }, {});
             console.log(`${device.id}/${transport}: ${buttons.length} buttons in ${took} ms ${JSON.stringify(tally)}`);
@@ -81,8 +89,8 @@ describe("every button of a receiver pressed at once", () => {
           pressed += buttons.length;
           for (const id of buttons) {
             void Promise.resolve(adapter.handleWrite(id, true)).then(outcome => {
-              if (outcome !== undefined && ANSWERED.has(outcome)) {
-                confirmed.push(`${device.id}.${id} ${outcome}`);
+              if (outcome !== undefined && ANSWERED.has(nameOf(outcome))) {
+                confirmed.push(`${device.id}.${id} ${nameOf(outcome)}`);
               }
             });
           }

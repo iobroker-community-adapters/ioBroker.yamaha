@@ -222,7 +222,9 @@ Favoriten schaltet die Zone um, die auf diese Quelle hört — nicht immer die H
 
 **Ein abgelehnter Befehl steht im Log.** Weist ein Receiver etwas zurück — eine Szene, die
 seine Generation nicht kennt, eine Funktion, die im Bereitschaftszustand nicht geht —, findest
-du das als Warnung im Adapter-Log, statt dass einfach nichts passiert. Die Antwort eines
+du das als Warnung im Adapter-Log, statt dass einfach nichts passiert. Sie nennt den Befehl und
+den Grund des Geräts und steht dort einmal; wiederholt sich dieselbe Absage, steht das nur im
+Debug-Log, bis das Gerät den Befehl wieder annimmt. Die Antwort eines
 MusicCast-Geräts kommt mit ihrer Bedeutung, z. B. `Guarded` für „im jetzigen Zustand nicht
 möglich“. Der Datenpunkt zeigt danach wieder den Wert des Geräts.
 

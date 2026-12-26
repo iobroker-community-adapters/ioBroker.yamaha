@@ -1,3 +1,5 @@
+import { problemLog, type ProblemLog } from "../problem-log";
+import { YncaRefusalError } from "../ynca/client-like";
 import { BrowseEngine, rowLabel } from "./browse-engine";
 import type { BrowseDriver, BrowseWindow } from "./types";
 
@@ -62,18 +64,29 @@ function setup(): {
   emitted: Array<{ id: string; value: unknown }>;
   debugged: string[];
   warned: string[];
+  said: string[];
+  problems: ProblemLog;
 } {
   const driver = new FakeDriver();
   const emitted: Array<{ id: string; value: unknown }> = [];
   const debugged: string[] = [];
   const warned: string[] = [];
+  const said: string[] = [];
+  const log = {
+    ...silentLog,
+    info: (message: string) => said.push(message),
+    debug: (message: string) => debugged.push(message),
+    warn: (message: string) => warned.push(message),
+  };
+  const problems = problemLog("living", log);
   const engine = new BrowseEngine(driver, {
     emit: (id, value) => emitted.push({ id, value }),
-    log: { ...silentLog, debug: message => debugged.push(message), warn: message => warned.push(message) },
+    log,
+    problems,
     delay: instantDelay,
   });
   driver.engine = engine;
-  return { engine, driver, emitted, debugged, warned };
+  return { engine, driver, emitted, debugged, warned, said, problems };
 }
 
 /**
@@ -229,6 +242,7 @@ describe("BrowseEngine", () => {
     const engine = new BrowseEngine(driver, {
       emit: () => {},
       log: silentLog,
+      problems: problemLog("living", silentLog),
       delay: ms => {
         waited.push(ms);
         return Promise.resolve();
@@ -251,6 +265,7 @@ describe("BrowseEngine", () => {
     const engine = new BrowseEngine(driver, {
       emit: () => {},
       log: silentLog,
+      problems: problemLog("living", silentLog),
       delay: ms => {
         waited.push(ms);
         if (pending) {
@@ -297,9 +312,11 @@ describe("BrowseEngine", () => {
   it("aborts a path whose segment is missing and warns", async () => {
     const warned: string[] = [];
     const driver = new FakeDriver();
+    const log = { ...silentLog, warn: (message: string) => warned.push(message) };
     const engine = new BrowseEngine(driver, {
       emit: () => {},
-      log: { ...silentLog, warn: message => warned.push(message) },
+      log,
+      problems: problemLog("living", log),
       delay: instantDelay,
     });
     driver.engine = engine;
@@ -320,8 +337,12 @@ describe("BrowseEngine", () => {
         release = resolve;
       });
     const verdicts: string[] = [];
-    void Promise.resolve(engine.handleWrite("player.browse.source", "netRadio")).then(v => verdicts.push(`open ${v}`));
-    void Promise.resolve(engine.handleWrite("player.browse.back", true)).then(v => verdicts.push(`back ${v}`));
+    void Promise.resolve(engine.handleWrite("player.browse.source", "netRadio")).then(v =>
+      verdicts.push(`open ${v as string}`),
+    );
+    void Promise.resolve(engine.handleWrite("player.browse.back", true)).then(v =>
+      verdicts.push(`back ${v as string}`),
+    );
     await flush();
     expect(driver.calls).toEqual([]);
     // GV-13: no verdict while the device has not answered — the button stays as written
@@ -336,7 +357,7 @@ describe("BrowseEngine", () => {
   // screen — and no confirmation of the button.
   it("keeps a step the device did not take on this protocol and warns", async () => {
     const { engine, driver, warned } = setup();
-    driver.back = () => Promise.reject(new Error("@NETRADIO:LISTCURSOR=Back not taken (restricted)"));
+    driver.back = () => Promise.reject(new YncaRefusalError("@NETRADIO:LISTCURSOR=Back", "restricted"));
     expect(await engine.handleWrite("player.browse.back", true)).toBe("unclear");
     expect(warned.some(line => line.includes("back failed"))).toBe(true);
   });
@@ -346,7 +367,7 @@ describe("BrowseEngine", () => {
   it("asks a driver whose steps go out unjudged for their verdict and warns on a refusal", async () => {
     const { engine, driver, warned } = setup();
     (driver as { settled?: () => Promise<void> }).settled = () =>
-      Promise.reject(new Error("@NETRADIO:LISTCURSOR=Back not taken (restricted)"));
+      Promise.reject(new YncaRefusalError("@NETRADIO:LISTCURSOR=Back", "restricted"));
     expect(await engine.handleWrite("player.browse.back", true)).toBe("unclear");
     expect(warned.some(line => line.includes("not taken (restricted)"))).toBe(true);
   });
@@ -452,7 +473,7 @@ describe("BrowseEngine path search — counted pages from the first", () => {
     }
     // Line 2 of the ROOT is not the "Radio Paradise" of the Bookmarks level.
     expect(driver.calls).toEqual(["home", "select:1"]);
-    expect(warned).toEqual(['browse: path "Bookmarks>Radio Paradise" aborted — "Bookmarks" did not open']);
+    expect(warned).toEqual(['living: browse: path "Bookmarks>Radio Paradise" aborted — "Bookmarks" did not open']);
   });
 
   it("aborts when a page does not load while searching", async () => {
@@ -463,7 +484,7 @@ describe("BrowseEngine path search — counted pages from the first", () => {
       await flush();
     }
     expect(driver.calls).toEqual(["home", "pageDown"]);
-    expect(warned).toEqual(['browse: path "Z" aborted — the menu stopped answering while "Z" was searched']);
+    expect(warned).toEqual(['living: browse: path "Z" aborted — the menu stopped answering while "Z" was searched']);
   });
 });
 
@@ -482,6 +503,7 @@ describe("BrowseEngine — every write has an outcome, a dropped one a trace", (
       'remote.cursor not written — "right" is not a key this device has (up, left)',
       "remote.menu not written — 4 is not a key this device has (menu)",
       "remote.something not written — it is no key of the on-screen remote",
+      "living: browse: cursor up accepted",
     ]);
   });
 
@@ -579,5 +601,117 @@ describe("BrowseEngine remote pad", () => {
     engine.handleRemoteWrite("remote.cursor", "up");
     await flush();
     expect(driver.calls).toEqual([]);
+  });
+});
+
+// Issue #662: a refused step said the same warning at every press.
+describe("BrowseEngine — a problem is said once", () => {
+  const refusedStep = (value: string): Error => new YncaRefusalError(`@NETRADIO:LISTSEL=${value}`, "restricted");
+
+  it("a refused step warns once, also with another line; another datapoint warns anew", async () => {
+    const { engine, driver, warned } = setup();
+    driver.select = line => Promise.reject(refusedStep(`Line_${line}`));
+    driver.back = () => Promise.reject(refusedStep("Back"));
+    expect(await engine.handleWrite("player.browse.selectLine", 1)).toBe("unclear");
+    expect(await engine.handleWrite("player.browse.selectLine", 2)).toBe("unclear");
+    expect(warned).toHaveLength(1);
+    expect(await engine.handleWrite("player.browse.back", true)).toBe("unclear");
+    expect(warned).toHaveLength(2);
+  });
+
+  it("a step nobody answered is an outage: debug", async () => {
+    const { engine, driver, warned, debugged } = setup();
+    driver.back = () => Promise.reject(new Error("connect ECONNREFUSED"));
+    expect(await engine.handleWrite("player.browse.back", true)).toBe("unclear");
+    expect(warned).toEqual([]);
+    expect(debugged).toEqual(["browse: back failed: connect ECONNREFUSED"]);
+  });
+
+  it("a refused pad key warns once; the next taken one ends it", async () => {
+    const { engine, driver, warned } = setup();
+    const taken = driver.cursor.bind(driver);
+    driver.cursor = () => Promise.reject(refusedStep("Up"));
+    for (const key of ["up", "left"]) {
+      expect(engine.handleRemoteWrite("remote.cursor", key)).toBe("sent");
+      await flush();
+    }
+    expect(warned).toHaveLength(1);
+    driver.cursor = taken;
+    engine.handleRemoteWrite("remote.cursor", "up");
+    await flush();
+    driver.cursor = () => Promise.reject(refusedStep("Up"));
+    engine.handleRemoteWrite("remote.cursor", "up");
+    await flush();
+    expect(warned).toHaveLength(2);
+  });
+
+  it("a press that sent nothing is not accepted and ends no problem", async () => {
+    const { engine, driver, warned, debugged, said } = setup();
+    const taken = driver.cursor.bind(driver);
+    driver.cursor = () => Promise.reject(refusedStep("Up"));
+    engine.handleRemoteWrite("remote.cursor", "up");
+    await flush();
+    (driver as unknown as { cursor: () => "unsent" }).cursor = () => "unsent";
+    expect(engine.handleRemoteWrite("remote.cursor", "up")).toBe("unavailable");
+    await flush();
+    expect([...said, ...debugged].filter(line => line.includes("accepted"))).toEqual([]);
+    expect(debugged.some(line => line.startsWith("remote.cursor not written"))).toBe(true);
+    driver.cursor = () => Promise.reject(refusedStep("Up"));
+    engine.handleRemoteWrite("remote.cursor", "up");
+    await flush();
+    expect(warned).toHaveLength(1);
+    driver.cursor = taken;
+    engine.handleRemoteWrite("remote.cursor", "up");
+    await flush();
+    expect(said.filter(line => line.includes("cursor up accepted"))).toHaveLength(1);
+  });
+
+  it("the press answered as sent does not end the pad's problem: its key is not the datapoint's", async () => {
+    const { engine, driver, warned, debugged, problems } = setup();
+    driver.cursor = () => Promise.reject(refusedStep("Up"));
+    for (let i = 0; i < 2; i++) {
+      engine.handleRemoteWrite("remote.cursor", "up");
+      // What the handle does with the answer `sent`, before the device's verdict is there.
+      problems.recovered("remote.cursor", "accepted");
+      await flush();
+    }
+    expect(warned).toHaveLength(1);
+    expect(debugged.some(line => line.includes("cursor up failed"))).toBe(true);
+  });
+
+  it("a driver whose keys go out unjudged is asked for the verdict behind the press", async () => {
+    const { engine, driver, warned } = setup();
+    const order: string[] = [];
+    driver.cursor = () => {
+      order.push("press");
+      return Promise.resolve();
+    };
+    (driver as { pressed?: () => Promise<void> }).pressed = () => {
+      order.push("verdict");
+      return Promise.reject(refusedStep("Up"));
+    };
+    engine.handleRemoteWrite("remote.cursor", "up");
+    expect(order).toEqual(["press", "verdict"]);
+    await flush();
+    expect(warned).toHaveLength(1);
+  });
+
+  it("an aborted path is no taken command, and the same entry missing is said once", async () => {
+    const { engine, driver, warned } = setup();
+    driver.onOp.home = window({ layer: 1, totalItems: 1, rows: [{ line: 1, text: "Other", kind: "folder" }] });
+    expect(await engine.handleWrite("player.browse.path", "Missing")).toBe("unclear");
+    expect(await engine.handleWrite("player.browse.path", "Missing")).toBe("unclear");
+    expect(warned).toHaveLength(1);
+    expect(await engine.handleWrite("player.browse.path", "Gone")).toBe("unclear");
+    expect(warned).toHaveLength(2);
+    expect(await engine.handleWrite("player.browse.path", "Other")).toBe("sent");
+  });
+
+  it("a menu that stops answering is the same problem for every path", async () => {
+    const { engine, driver, warned } = setup();
+    driver.onOp.home = window({ totalItems: 20, currentLine: 1, rows: rowsOf("A", "B", "C", "D", "E", "F", "G", "H") });
+    await engine.handleWrite("player.browse.path", "Y");
+    await engine.handleWrite("player.browse.path", "Z");
+    expect(warned).toHaveLength(1);
   });
 });

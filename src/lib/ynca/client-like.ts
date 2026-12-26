@@ -4,6 +4,21 @@ import type { WriteOutcome } from "../lifecycle/multi-transport-handle";
 /** What the device made of a PUT: the bracket's verdict, or `skipped` when the line never went out. */
 export type YncaSendVerdict = "ok" | "restricted" | "undefined" | "unclear" | "skipped";
 
+/** The receiver said no to a PUT (`@RESTRICTED`: not now, `@UNDEFINED`: unknown on this model). */
+export class YncaRefusalError extends Error {
+  /**
+   * @param command the refused line
+   * @param verdict what the receiver said
+   */
+  public constructor(
+    command: string,
+    public readonly verdict: "restricted" | "undefined",
+  ) {
+    super(`${command} not taken (${verdict})`);
+    this.name = "YncaRefusalError";
+  }
+}
+
 /**
  * The write outcome a PUT's verdict means — the one mapping for every YNCA write path (review 2026-10-05, A3: the
  * band-routed tuner writes, the zone-routed player writes and the pads dropped it, the handle read "unclear" and never
@@ -17,7 +32,7 @@ export async function outcomeOf(verdict: void | YncaSendVerdict | Promise<YncaSe
   return said === "ok"
     ? "sent"
     : said === "restricted" || said === "undefined"
-      ? "refused"
+      ? { refused: `@${said.toUpperCase()}` }
       : said === "skipped"
         ? "unavailable"
         : "unclear";

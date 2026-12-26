@@ -1,3 +1,4 @@
+import { logOnceOn } from "./problem-log";
 import { vi } from "vitest";
 import { MAX_OBSERVED_VALUES, YncaDeviceController } from "./device-controller";
 import type { YncaCapabilities } from "./ynca/capability";
@@ -441,12 +442,15 @@ describe("YncaDeviceController two-pass sweep", () => {
     expect(log.debug).toHaveBeenCalledWith("silent: answered nothing — creating no objects");
   });
 
-  test("a receiver that answers but reports no capability still warns", async () => {
+  test("a receiver that answers but reports no capability warns, once over its connections", async () => {
     const client = new FakeClient();
     client.capabilities = { model: "", subunits: { XYZ: { ABC: "1" } } };
     const { deps, log } = makeDeps(client);
-    expect(await new YncaDeviceController("odd", deps).start()).toBe(false);
-    expect(log.warn).toHaveBeenCalledWith("odd: no capabilities reported — creating no objects");
+    const once = logOnceOn(deps.log);
+    for (let i = 0; i < 2; i++) {
+      expect(await new YncaDeviceController("odd", { ...deps, once }).start()).toBe(false);
+    }
+    expect(log.warn.mock.calls).toEqual([["odd: no capabilities reported over YNCA — creating no objects"]]);
   });
 
   // The receiver loses the first command after its power-save state (ynca-python); an empty model
@@ -876,19 +880,22 @@ describe("YncaDeviceController write gating + refusal logging (#615 class)", () 
     expect(client.sent).toEqual([]);
   });
 
-  test("a device refusal is logged as a warning with the refused command", async () => {
+  // The warning is the handle's, once no protocol took the command (#662): a refused GET or a fallback is none.
+  test("a device refusal leaves its trace at debug with the refused command", async () => {
     const client = new FakeClient();
     client.capabilities = { model: "RX-V473", subunits: { MAIN: { PWR: "On" } } };
     const { deps } = makeDeps(client);
+    const debugs: string[] = [];
     const warnings: string[] = [];
-    deps.log = { debug() {}, info() {}, warn: (m: string) => warnings.push(m) };
+    deps.log = { debug: (m: string) => debugs.push(m), info() {}, warn: (m: string) => warnings.push(m) };
     let refuse: ((command: string, verdict: "restricted" | "undefined") => void) | undefined;
     client.onRefusal = (handler): void => {
       refuse = handler;
     };
     await new YncaDeviceController("living", deps).start();
     refuse?.("@MAIN:SCENE=Scene 1", "restricted");
-    expect(warnings).toEqual(['living: device refused "@MAIN:SCENE=Scene 1" (@RESTRICTED)']);
+    expect(debugs).toContain('living: device refused "@MAIN:SCENE=Scene 1" (@RESTRICTED)');
+    expect(warnings).toEqual([]);
   });
 });
 
@@ -2343,9 +2350,9 @@ describe("YncaDeviceController — what the receiver proved stays proven, and a 
     const s = await proofSetup({ power: "On" });
     const verdicts: Array<"ok" | "restricted" | "undefined" | "unclear" | "skipped"> = ["ok", "restricted"];
     (s.client as unknown as { send: () => Promise<string> }).send = () => Promise.resolve(verdicts.shift()!);
-    await expect(Promise.resolve(s.controller.handleWrite("power", true))).resolves.toBe("sent");
-    await expect(Promise.resolve(s.controller.handleWrite("power", false))).resolves.toBe("refused");
-    await expect(Promise.resolve(s.controller.handleWrite("no.such.state", 1))).resolves.toBe("unavailable");
+    expect(await s.controller.handleWrite("power", true)).toBe("sent");
+    expect(await s.controller.handleWrite("power", false)).toEqual({ refused: "@RESTRICTED" });
+    expect(await s.controller.handleWrite("no.such.state", 1)).toBe("unavailable");
   });
 
   test("a remembered proof stands in standby: not asked again, claimed as proven", async () => {
@@ -2575,10 +2582,10 @@ describe("every YNCA write says what became of it (review 2026-10-05, A3/A26)", 
       NETRADIO: { PLAYBACKINFO: "Play" },
     });
     s.client.sendVerdict = "restricted";
-    expect(await s.controller.handleWrite("volume", -30)).toBe("refused");
-    expect(await s.controller.handleWrite("tuner.frequency", 98500)).toBe("refused");
-    expect(await s.controller.handleWrite("tuner.band", "AM")).toBe("refused");
-    expect(await s.controller.handleWrite("player.playback", 1)).toBe("refused");
+    expect(await s.controller.handleWrite("volume", -30)).toEqual({ refused: "@RESTRICTED" });
+    expect(await s.controller.handleWrite("tuner.frequency", 98500)).toEqual({ refused: "@RESTRICTED" });
+    expect(await s.controller.handleWrite("tuner.band", "AM")).toEqual({ refused: "@RESTRICTED" });
+    expect(await s.controller.handleWrite("player.playback", 1)).toEqual({ refused: "@RESTRICTED" });
     s.client.sendVerdict = "ok";
     expect(await s.controller.handleWrite("player.playback", 1)).toBe("sent");
   });

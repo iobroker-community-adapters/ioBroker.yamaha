@@ -3,6 +3,8 @@ import { browseObjectDefs, remoteObjectDefs } from "./objects";
 import type { BrowseDriver } from "./types";
 import type { ObjectDef } from "../catalog/types";
 import type { ControllerLog } from "../controller";
+import type { LogOnce } from "../log-once";
+import { problemLog } from "../problem-log";
 
 /** What creating a browsing surface needs from its controller. */
 export interface BrowseSurfaceDeps {
@@ -12,6 +14,8 @@ export interface BrowseSurfaceDeps {
   emit(relativeId: string, value: boolean | number | string | null): void;
   /** Adapter log. */
   log: ControllerLog;
+  /** What the adapter already said once (see `ControllerDepsBase`). */
+  once?: LogOnce;
   /** Adapter-managed delay that ends when the connection closes. */
   delay(ms: number): Promise<void>;
 }
@@ -70,6 +74,7 @@ export async function createBrowseSurface(
   const engine = new BrowseEngine(driver, {
     emit: (id, value) => deps.emit(id, value),
     log: deviceLog(deviceId, deps.log),
+    problems: problemLog(deviceId, deps.log, deps.once),
     delay: deps.delay,
   });
   driver.attach(engine);

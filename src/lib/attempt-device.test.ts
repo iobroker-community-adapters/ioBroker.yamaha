@@ -12,6 +12,10 @@ import { TrafficRecorder } from "./diagnostics/traffic-recorder";
 import { DISCOVERY_SCHEMA } from "./lifecycle/discovery-schema";
 import { YNCA_CONNECTION_COUNTERPART, YNCA_CONNECTIONS } from "./ynca/ynca-client";
 import { windowsOf } from "./host-hold";
+import { YncaDeviceController } from "./device-controller";
+import { YxcDeviceController } from "./yxc/device-controller";
+import { XmlDeviceController } from "./xml/device-controller";
+import { logOnceOn } from "./problem-log";
 
 const silentLog = { debug: (): void => {}, info: (): void => {}, warn: (): void => {} };
 
@@ -621,5 +625,41 @@ describe("connectTransports — the diagnostics trail", () => {
       { event: "attempt", transports: { ynca: "connect ETIMEDOUT", yxc: "connected", xml: "did not answer" } },
       { event: "noReachableTransport", transports: { ynca: "connect ETIMEDOUT" } },
     ]);
+  });
+});
+
+// #662: a receiver in standby loses and finds its protocols all day — what was said once must outlive the connection.
+describe("attemptDevice — the adapter's memory of what it said reaches every controller", () => {
+  test("YNCA, MusicCast and XML are built with it", async () => {
+    const seen: unknown[] = [];
+    const spies = [YncaDeviceController, YxcDeviceController, XmlDeviceController].map(controller =>
+      vi.spyOn(controller.prototype, "start").mockImplementation(function (this: unknown) {
+        seen.push((this as { deps: { once?: unknown } }).deps.once);
+        return Promise.resolve(false);
+      }),
+    );
+    const once = logOnceOn(silentLog);
+    await attemptDevice(
+      { id: "rx", ip: "192.168.1.10", source: "manual" },
+      {
+        log: silentLog,
+        once,
+        upsertObject: async () => {},
+        setStateAck: () => {},
+        timers: { schedule: () => 1 as unknown as ioBroker.Timeout, cancel: () => {} },
+        registerPush: () => () => {},
+        scheduleKeepalive: () => () => {},
+        xmlPollIntervalMs: 60_000,
+        onTransports: () => {},
+        knownDeviceIps: new Set(["192.168.1.10"]),
+        isEntryEnabled: () => true,
+        yncaSubunitCache: createSubunitCache(undefined, () => undefined),
+        probeMemory: new ProbeMemory({ __schema: DISCOVERY_SCHEMA }),
+        pushLiveness: new PushLiveness(),
+      },
+    );
+    spies.forEach(spy => spy.mockRestore());
+    expect(seen).toHaveLength(3);
+    expect(seen.every(memory => memory === once)).toBe(true);
   });
 });

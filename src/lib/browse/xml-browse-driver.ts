@@ -7,6 +7,7 @@ import {
   type BrowseRow,
 } from "./types";
 import type { BrowseEngine } from "./browse-engine";
+import type { ProblemLog } from "../problem-log";
 import type { ControllerLog } from "../controller";
 import type { CommandPriority } from "../lifecycle/command-gate";
 import { errText } from "../err-text";
@@ -106,6 +107,9 @@ const ROW_KIND_BY_CONTAINER: Readonly<Record<string, BrowseRow["kind"]>> = {
 
 /** The cursor keys the 2008 generation declares (`Up`/`Down`/`Left`/`Right`/`Sel` — no Return, no Home). */
 const LEGACY_CURSOR_VALUES = ["up", "down", "left", "right", "select"];
+
+/** A cursor key with no menu open: a key of its own — only a key that reached an open menu ends it. */
+const CURSOR_CLOSED_KEY = "remote.cursor.closed";
 
 /** The deepest menu level the 2008 generation declares (`Menu_Layer` 1…16). */
 const LEGACY_MAX_LAYER = 16;
@@ -209,6 +213,8 @@ export function declaredPadKeys(
 export interface XmlBrowseOptions {
   /** Adapter log, prefixed with the device — a cursor press with no open menu has to say so. */
   log?: ControllerLog;
+  /** The device's problems, each said once. */
+  problems?: ProblemLog;
   /** The zone-wide pad desc.xml declares for the main zone (none = the cursor goes to the open menu's source). */
   zoneWide?: XmlZoneWidePad;
   /** The main zone as its status and its input list show it. */
@@ -263,14 +269,15 @@ export class XmlBrowseDriver implements BrowseDriver {
    * Press a menu key on the declared zone-wide menu (`Cursor_Control` or `List_Control`).
    *
    * @param value one of {@link menuValues}
+   * @returns `unsent` when nothing went out
    */
-  public async menu(value: string): Promise<void> {
+  public menu(value: string): Promise<void> | "unsent" {
     const wire = wireFor(MENU_WIRE, value);
     const menu = this.zoneWide.menu;
     if (wire === undefined || !menu?.keys.includes(value)) {
-      return;
+      return "unsent";
     }
-    await this.client.send("Main_Zone", padInner(menu.path, wire));
+    return this.client.send("Main_Zone", padInner(menu.path, wire));
   }
 
   /**
@@ -428,28 +435,32 @@ export class XmlBrowseDriver implements BrowseDriver {
    * menu open goes nowhere — which is said out loud rather than swallowed.
    *
    * @param value one of {@link cursorValues}
+   * @returns `unsent` when nothing went out
    */
-  public async cursor(value: string): Promise<void> {
+  public cursor(value: string): Promise<void> | "unsent" {
     const wire = wireFor(RETURN_CURSOR_WIRE, value);
     if (wire === undefined || !this.cursorValues.includes(value)) {
-      return;
+      return "unsent";
     }
     if (this.zoneWide.cursor) {
-      await this.client.send("Main_Zone", padInner(this.zoneWide.cursor.path, wire));
-      return;
+      return this.client.send("Main_Zone", padInner(this.zoneWide.cursor.path, wire));
     }
     if (!this.active) {
       // The pad is offered on this generation because `List_Control` declares the full cross —
       // but the command is addressed to the source whose menu is open, so with no menu open
       // there is nowhere to send it. It used to return in silence: the user pressed a key on a
       // complete-looking pad and got nothing, not even a log line (audit 2026-09-06).
-      this.log?.warn(
+      this.options.problems?.report(
+        CURSOR_CLOSED_KEY,
         `cursor ${value} ignored — this receiver only accepts the cursor inside an open menu; ` +
           `pick a source in player.browse.source first`,
+        "no menu is open",
       );
-      return;
+      return "unsent";
     }
-    await this.control(`<Cursor>${wire}</Cursor>`);
+    return this.control(`<Cursor>${wire}</Cursor>`).then(() => {
+      this.options.problems?.recovered(CURSOR_CLOSED_KEY, `cursor ${value} sent to the open menu`);
+    });
   }
 
   /**
@@ -533,12 +544,17 @@ export class XmlBrowseDriver implements BrowseDriver {
         await this.client.getXml(this.active.element, `<${list}>GetParam</${list}>`, "user"),
       );
       if (info.ready) {
+        this.options.problems?.recovered(
+          `player.browse.source.${this.active.key}`,
+          `menu of ${this.active.key} answered`,
+        );
         return info;
       }
       await this.delay(BUSY_POLL_MS);
     }
     // A user action that ends without a window says so (it used to end in silence).
-    this.log?.warn(
+    this.options.problems?.report(
+      `player.browse.source.${this.active.key}`,
       `menu of ${this.active.key} still busy after ${(MAX_BUSY_POLLS * BUSY_POLL_MS) / 1000} s — window not refreshed`,
     );
     return undefined;

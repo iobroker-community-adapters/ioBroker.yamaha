@@ -38,6 +38,8 @@ import {
   stripNamespace,
   writeOnlyStateIds,
 } from "./lib/pure-helpers";
+import type { LogOnce } from "./lib/log-once";
+import { logOnceOn } from "./lib/problem-log";
 import { ID_SCHEME, modelId, RESERVED_DEVICE_IDS, serialId } from "./lib/device-id";
 import { TRANSPORT_LABELS } from "./lib/ready-line";
 import { nextIdOf, settledDevice } from "./lib/lifecycle/device-move";
@@ -357,11 +359,19 @@ class Yamaha extends utils.Adapter {
    */
   private readonly warnedElsewhere = this.perDevice.map<string>();
   /**
-   * The search problems already warned about — a failing interface and an id collision of a find
-   * repeat on every search (every five minutes while a device is offline); said once, then debug
-   * (audit 2026-09-24, A15).
+   * What was already said once about a device — refused commands and its problems, over all its connections (#662); see
+   * {@link saidOf}. A device deleted and added again starts anew.
    */
-  private readonly warnedSearch = new Set<string>();
+  private readonly saidOnce = this.perDevice.map<LogOnce>();
+  /**
+   * What was already said once about the search, whose failing interface or id collision repeats on every search (audit
+   * 2026-09-24, A15) — no device's.
+   */
+  private readonly searchOnce = logOnceOn({
+    debug: message => this.log.debug(message),
+    info: message => this.log.info(message),
+    warn: message => this.log.warn(message),
+  });
   /** The devices whose connection attempt failed at least once in this session — "offline" proven, not assumed. */
   private readonly failedOnce = this.perDevice.set();
   /** The devices whose ready line this run has logged at info — a return after a drop logs it at debug. */
@@ -1017,8 +1027,9 @@ class Yamaha extends utils.Adapter {
           this.log.debug(`${deviceId}: not found on the network — keeping its objects and retrying at ${record.ip}`);
         }
       }
+      this.searchOnce.recovered("search.background", "the background discovery works");
     } catch (e) {
-      this.log.warn(`background discovery failed: ${errText(e)}`);
+      this.searchOnce.report("search.background", `background discovery failed: ${errText(e)}`);
     }
     this.scheduleIdleSearch();
   }
@@ -3491,7 +3502,8 @@ class Yamaha extends utils.Adapter {
         return;
       }
       if (this.deviceRecords.has(target) || claimed.includes(target) || (await this.getObjectAsync(target))) {
-        this.log.warn(
+        this.saidOf(deviceId).report(
+          `${deviceId}.id`,
           `${deviceId}: its device id would be ${target}, which another device holds — it keeps ${deviceId}`,
         );
         return;
@@ -3544,6 +3556,7 @@ class Yamaha extends utils.Adapter {
         // Group gate for the YNCA sweep: a disabled group's functions are never even fetched.
         isEntryEnabled: id => isGroupEnabled(id, this.config),
         log: this.log,
+        once: this.saidOf(device.id),
         upsertObject: async (id, def, settle) => {
           if (!alive()) {
             return;
@@ -3872,8 +3885,9 @@ class Yamaha extends utils.Adapter {
         fetch: url => this.network.fetch(url),
         log: this.log,
       });
+      this.searchOnce.recovered("search.scan", "the network search works");
     } catch (e) {
-      this.log.warn(`auto-discovery scan failed, using the remembered devices: ${errText(e)}`);
+      this.searchOnce.report("search.scan", `auto-discovery scan failed, using the remembered devices: ${errText(e)}`);
     }
     return found;
   }
@@ -4131,18 +4145,25 @@ class Yamaha extends utils.Adapter {
   }
 
   /**
-   * Warn about a search problem once per key, then only at debug — see `warnedSearch`.
+   * The memory of what was said about a device — the same one for each of its connections, until it is deleted.
+   *
+   * @param deviceId the id-safe device id
+   * @returns the device's memory
+   */
+  private saidOf(deviceId: string): LogOnce {
+    const said = this.saidOnce.get(deviceId) ?? logOnceOn(this.log);
+    this.saidOnce.set(deviceId, said);
+    return said;
+  }
+
+  /**
+   * Warn about a search problem once per key, then only at debug — see `searchOnce`.
    *
    * @param key what identifies the problem
    * @param message the line
    */
   private warnSearchOnce(key: string, message: string): void {
-    if (this.warnedSearch.has(key)) {
-      this.log.debug(message);
-      return;
-    }
-    this.warnedSearch.add(key);
-    this.log.warn(message);
+    this.searchOnce.report(`search.${key}`, message, { kind: key });
   }
 
   /**

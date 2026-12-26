@@ -13,7 +13,7 @@ import {
 import type { BrowseEngine } from "./browse-engine";
 import { SOURCE_INPUTS, YNCA_PLAYER_SOURCES, type YncaGenerationEvidence } from "../ynca/catalog";
 import { errText } from "../err-text";
-import type { YncaSendVerdict } from "../ynca/client-like";
+import { YncaRefusalError, type YncaSendVerdict } from "../ynca/client-like";
 
 /** Collect a burst of list lines for this long before rendering the window. */
 const BURST_SETTLE_MS = 200;
@@ -96,6 +96,8 @@ export class YncaBrowseDriver implements BrowseDriver {
   private active: { subunit: string; key: string; input: string } | undefined;
   /** The verdicts of the steps sent since the last {@link settled} — an error for a step the receiver did not take. */
   private verdicts: Array<Promise<Error | undefined>> = [];
+  /** The verdict of the last pad key, until {@link pressed} takes it. */
+  private pressVerdict: Promise<Error | undefined> | undefined;
   private engine: BrowseEngine | undefined;
   /** The window assembly the bursts fill. */
   private menuName = "";
@@ -292,6 +294,21 @@ export class YncaBrowseDriver implements BrowseDriver {
   }
 
   /**
+   * The receiver's verdict on the pad key just pressed — apart from the menu steps' ({@link settled}), or a refused key
+   * would be blamed on the next step.
+   *
+   * @returns rejects when the receiver did not take the key
+   */
+  public async pressed(): Promise<void> {
+    const verdict = this.pressVerdict;
+    this.pressVerdict = undefined;
+    const refused = await verdict;
+    if (refused) {
+      throw refused;
+    }
+  }
+
+  /**
    * Press a cursor key — always on `@MAIN`, never on the open source.
    *
    * The official command list gives MAIN the FULL pad (Up/Down/Left/Right/Sel/Back/Back to
@@ -302,32 +319,32 @@ export class YncaBrowseDriver implements BrowseDriver {
    * refuses `Back` on the list (#613) — `left` steps back there.
    *
    * @param value one of {@link cursorValues}
+   * @returns `unsent` when nothing went out
    */
-  public cursor(value: string): void {
+  public cursor(value: string): "unsent" | void {
     if (!this.cursorValues) {
-      return;
+      return "unsent";
     }
     if (this.padDialect === "zone") {
-      this.send("CURSOR", wireFor(RETURN_CURSOR_WIRE, value));
-      return;
+      return this.send("CURSOR", wireFor(RETURN_CURSOR_WIRE, value));
     }
-    this.send("LISTCURSOR", wireFor(this.listCursorWire, value));
+    return this.send("LISTCURSOR", wireFor(this.listCursorWire, value));
   }
 
   /**
    * Press a menu key (`@MAIN:LISTMENU`, or `@MAIN:MENU` in the zone dialect).
    *
    * @param value one of {@link menuValues}
+   * @returns `unsent` when nothing went out
    */
-  public menu(value: string): void {
+  public menu(value: string): "unsent" | void {
     if (!this.menuValues) {
-      return;
+      return "unsent";
     }
     if (this.padDialect === "zone") {
-      this.send("MENU", wireFor(MENU_WIRE, value));
-      return;
+      return this.send("MENU", wireFor(MENU_WIRE, value));
     }
-    this.send("LISTMENU", wireFor(MENU_WIRE, value));
+    return this.send("LISTMENU", wireFor(MENU_WIRE, value));
   }
 
   /**
@@ -335,12 +352,13 @@ export class YncaBrowseDriver implements BrowseDriver {
    *
    * @param func the YNCA function (LISTCURSOR, LISTMENU)
    * @param wire the wire value, or undefined for a word this device has no key for
+   * @returns `unsent` when nothing went out
    */
-  private send(func: string, wire: string | undefined): void {
+  private send(func: string, wire: string | undefined): "unsent" | void {
     if (this.closed || wire === undefined) {
-      return;
+      return "unsent";
     }
-    this.client.send("MAIN", func, wire);
+    this.pressVerdict = this.verdictOf("MAIN", func, wire);
     // Only if a list is open: the pad also drives the on-screen menu, which reports nothing.
     this.refresh();
   }
@@ -419,23 +437,43 @@ export class YncaBrowseDriver implements BrowseDriver {
   }
 
   /**
-   * Send a PUT and keep the receiver's verdict for {@link settled} — never as a rejecting promise of its own, which
-   * would go unhandled where nobody asks. A client that says nothing (a test double) leaves no verdict.
+   * Send a PUT of a menu step and keep the receiver's verdict for {@link settled}.
    *
    * @param subunit the subunit
    * @param func the function
    * @param value the value
    */
   private put(subunit: string, func: string, value: string): void {
-    const verdict = this.client.send(subunit, func, value);
-    if (verdict instanceof Promise) {
-      this.verdicts.push(
-        (verdict as Promise<YncaSendVerdict>).then(
-          said => (said === "ok" ? undefined : new Error(`@${subunit}:${func}=${value} not taken (${said})`)),
-          (e: unknown) => (e instanceof Error ? e : new Error(errText(e))),
-        ),
-      );
+    const verdict = this.verdictOf(subunit, func, value);
+    if (verdict) {
+      this.verdicts.push(verdict);
     }
+  }
+
+  /**
+   * Send a PUT and read the receiver's verdict as an error or none — never as a rejecting promise of its own, which
+   * would go unhandled where nobody asks. A client that says nothing (a test double) leaves no verdict.
+   *
+   * @param subunit the subunit
+   * @param func the function
+   * @param value the value
+   * @returns the error of a step the receiver did not take, undefined for a taken one
+   */
+  private verdictOf(subunit: string, func: string, value: string): Promise<Error | undefined> | undefined {
+    const verdict = this.client.send(subunit, func, value);
+    if (!(verdict instanceof Promise)) {
+      return undefined;
+    }
+    const line = `@${subunit}:${func}=${value}`;
+    return (verdict as Promise<YncaSendVerdict>).then(
+      said =>
+        said === "ok"
+          ? undefined
+          : said === "restricted" || said === "undefined"
+            ? new YncaRefusalError(line, said)
+            : new Error(`${line} not taken (${said})`),
+      (e: unknown) => (e instanceof Error ? e : new Error(errText(e))),
+    );
   }
 
   /** Clear the window assembly — on a source switch, and when a freshly asked window starts arriving. */

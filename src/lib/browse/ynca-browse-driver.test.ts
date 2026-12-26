@@ -1,3 +1,6 @@
+import { errText } from "../err-text";
+import { refusalReason } from "../write-refusal";
+import type { YncaSendVerdict } from "../ynca/client-like";
 import { YncaBrowseDriver } from "./ynca-browse-driver";
 import type { BrowseEngine } from "./browse-engine";
 import type { BrowseWindow } from "./types";
@@ -389,5 +392,62 @@ describe("a menu step settles on the receiver's verdict", () => {
     );
     driver.open("netRadio");
     await expect(driver.settled()).rejects.toThrow("socket closed");
+  });
+});
+
+// The pad's keys go straight to the wire: a refused one must reach the engine, or it leaves no trace (#615, #662).
+describe("YncaBrowseDriver — the receiver's verdict on a pad key", () => {
+  const driverSaying = (verdict: YncaSendVerdict, dialect: "list" | "zone" = "list"): YncaBrowseDriver =>
+    new YncaBrowseDriver(
+      { send: () => Promise.resolve(verdict), get: () => {} },
+      new Set(["NETRADIO"]),
+      instantDelay,
+      dialect,
+    );
+  /**
+   * @param verdict what the driver is asked for
+   * @returns the error it ends with, undefined for a taken key
+   */
+  const errorOf = (verdict: Promise<void>): Promise<unknown> =>
+    verdict.then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+
+  it.each(["list", "zone"] as const)("a refused key rejects, a taken one does not (%s dialect)", async dialect => {
+    for (const press of [(d: YncaBrowseDriver) => d.cursor("up"), (d: YncaBrowseDriver) => d.menu("on_screen")]) {
+      const judged = (verdict: YncaSendVerdict): Promise<unknown> => {
+        const driver = driverSaying(verdict, dialect);
+        press(driver);
+        return errorOf(driver.pressed());
+      };
+      expect(refusalReason(await judged("restricted"))).toBe("@RESTRICTED");
+      expect(refusalReason(await judged("undefined"))).toBe("@UNDEFINED");
+      expect(await judged("ok")).toBeUndefined();
+      // Never went out: an error, but no refusal.
+      const skipped = await judged("skipped");
+      expect(skipped).toBeInstanceOf(Error);
+      expect(refusalReason(skipped)).toBeUndefined();
+    }
+  });
+
+  it.each(["list", "zone"] as const)("a key that sends nothing says so (%s dialect)", dialect => {
+    const driver = driverSaying("ok", dialect);
+    expect(driver.cursor("up")).toBeUndefined();
+    expect(driver.menu("on_screen")).toBeUndefined();
+    expect(driver.cursor("sideways")).toBe("unsent");
+    expect(driver.menu("sideways")).toBe("unsent");
+    driver.close();
+    expect(driver.cursor("up")).toBe("unsent");
+    expect(driver.menu("on_screen")).toBe("unsent");
+  });
+
+  it("a pad key's refusal is the pad's, not the next menu step's", async () => {
+    const driver = driverSaying("restricted");
+    driver.cursor("up");
+    expect(errText(await errorOf(driver.pressed()))).toBe("@MAIN:LISTCURSOR=Up not taken (restricted)");
+    expect(await errorOf(driver.settled())).toBeUndefined();
+    // Taken once: the next key has its own verdict.
+    expect(await errorOf(driver.pressed())).toBeUndefined();
   });
 });
