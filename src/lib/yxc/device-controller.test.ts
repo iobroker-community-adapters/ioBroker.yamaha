@@ -3196,7 +3196,7 @@ describe("every write says what became of it (review 2026-10-05, A3/A46)", () =>
 
   test("the controller's other drops are unavailable and leave a trace", async () => {
     const features = {
-      zone: [{ id: "main", func_list: ["power", "cursor", "volume"], cursor_list: ["up", "down"] }],
+      zone: [{ id: "main", func_list: ["power", "cursor", "volume", "sleep"], cursor_list: ["up", "down"] }],
       distribution: { version: 2 },
     };
     const s = setup(features, { ...(ysp as Record<string, unknown>), disable_flags: 1 });
@@ -3213,6 +3213,25 @@ describe("every write says what became of it (review 2026-10-05, A3/A46)", () =>
     expect(await s.controller.handleWrite("multiroom.group.linkDevice", "10.9.9.9")).toBe("unavailable");
     expect(s.client.calls.filter(c => c.method.startsWith("set") || c.method.startsWith("control"))).toEqual([]);
     expect(s.debugs.filter(line => line.includes("not sent") || line.includes("write dropped"))).toHaveLength(5);
+  });
+
+  test("a function the device never reported is not written, with the same trace as on YNCA (Y-29)", async () => {
+    const s = setup({ zone: [{ id: "main", func_list: ["power"], input_list: ["hdmi1"] }] }, ysp);
+    await s.controller.start();
+    s.client.calls.length = 0;
+    s.debugs.length = 0;
+    for (const [id, value] of [
+      ["sleep", "30 min"],
+      ["multiroom.zone2.power", true],
+      ["multiroom.group.leave", true],
+      ["advanced.autoPowerStandby", true],
+    ] as const) {
+      expect(await s.controller.handleWrite(id, value)).toBe("unavailable");
+      expect(s.debugs).toContain(`living: ${id} not written — this device did not report the function`);
+    }
+    expect(s.client.calls).toEqual([]);
+    expect(s.warnings).toEqual([]);
+    expect(await s.controller.handleWrite("power", true)).toBe("sent");
   });
 
   test("a menu write answers with what the menu engine made of it", async () => {

@@ -599,7 +599,7 @@ export class XmlDeviceController {
     // 2.0.1 (only fields this device's Basic_Status really delivers), but the write path was
     // not — the comment on `createdStates` claimed otherwise while it guarded the read side
     // alone. XML was the last transport without it: YNCA writes only through its per-device
-    // write map, MusicCast only through device-declared endpoints. It bites on a datapoint an
+    // write map, MusicCast only to what it published. It bites on a datapoint an
     // adapter version before 2.0.1 created and that once carried a value, so no sweep removes
     // it: writing it put a blind command on the wire that the device answers with a refusal.
     if (!this.createdStates.has(stateId)) {
@@ -806,7 +806,7 @@ export class XmlDeviceController {
         // boolean: its `On`/`Standby` words are the wire spelling of true/false, not values it takes. As a dropdown
         // they offered "Standby", which sends nothing, were lent to the YNCA-owned boolean power and mute, and kept
         // `keepsForm`/`canCarryWrite` from ever matching a switch another protocol builds (review 2026-10-05, A19).
-        if (declaredPut?.words && !common.states && common.type === "string") {
+        if (declaredPut?.words?.length && !common.states && common.type === "string") {
           common.states = selfMap(declaredPut.words);
         }
       }

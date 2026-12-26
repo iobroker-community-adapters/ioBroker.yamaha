@@ -582,7 +582,7 @@ export interface XmlRange {
 export interface XmlDeclaredPut {
   /** The numeric range (`Put_2`, a bare `Param_1` or `Val=Param_1:Exp=Param_2`), in the datapoint's unit. */
   range?: XmlRange;
-  /** The words a `Put_1` group writes (`Auto`/`Bypass`/`Manual`). */
+  /** The words a `Put_1` group writes (`Auto`/`Bypass`/`Manual`); empty where it lists only unassigned keys. */
   words?: string[];
 }
 
@@ -613,9 +613,13 @@ export function descriptorPuts(xml: string): Record<string, Record<string, XmlDe
     for (const put of block.matchAll(/<Put_1[^>]*\sID="(P\d+)"[^>]*>([^<]*)<\/Put_1>/g)) {
       const declared = defines.get(put[1]);
       // A key the receiver marks `Assigned="No"` (RX-A2060 Zone 2: On Screen, Top Menu, Menu, Display) is listed but
-      // does nothing there — desc.xml decides, so it is not offered (krobi 2026-10-05).
-      if (declared && !/\sAssigned="No"/.test(put[0])) {
-        (declared.words ??= []).push(decodeXmlText(put[2]));
+      // does nothing there — desc.xml decides, so it is not offered (krobi 2026-10-05). The list itself stays, empty
+      // if need be: a zone that lists its keys and assigns none is not one that lists none (see zonePad).
+      if (declared) {
+        const words = (declared.words ??= []);
+        if (!/\sAssigned="No"/.test(put[0])) {
+          words.push(decodeXmlText(put[2]));
+        }
       }
     }
     for (const put of block.matchAll(/<Put_2>([\s\S]*?)<\/Put_2>/g)) {
@@ -735,7 +739,8 @@ export interface XmlZonePad {
  * class (RX-V473: the cross with Return and Return to Home, and only On Screen/Option/Display as menu keys). Only the
  * first was read, and a test called the second "menu-bound" on purpose — against the rule that desc.xml decides
  * (review 2026-10-05, decision C3). The words are the zone's own; where its block declares the path without words
- * (RX-V675 zone 2), the same command's words on the main zone.
+ * (RX-V675 zone 2), the same command's words on the main zone. A zone that lists its keys and marks every one
+ * `Assigned="No"` has none of them (Y-34) — it took the main zone's before.
  *
  * @param puts the declared write commands (see {@link descriptorPuts})
  * @param element the zone element
@@ -747,7 +752,8 @@ export function zonePad(puts: Record<string, Record<string, XmlDeclaredPut>>, el
     if (path === undefined) {
       return undefined;
     }
-    return { path, words: puts[element][path].words ?? puts.Main_Zone?.[path]?.words ?? [] };
+    const words = puts[element][path].words ?? puts.Main_Zone?.[path]?.words;
+    return words?.length === 0 ? undefined : { path, words: words ?? [] };
   };
   const cursor = command("Cursor");
   const menu = command("Menu_Control");

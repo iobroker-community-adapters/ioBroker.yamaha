@@ -605,6 +605,39 @@ describe("parseDescriptor — the zone commands and the pad a receiver declares"
     expect(zonePad(descriptorPuts(rxv3900), "Main_Zone")).toEqual({});
   });
 
+  /**
+   * One zone's menu keys as desc.xml lists them.
+   *
+   * @param element the zone element
+   * @param keys the listed words, each with whether it is assigned; none is a zone that names the path only
+   * @returns the zone's block
+   */
+  const menuKeys = (element: string, keys: Array<[word: string, assigned: boolean]>): string =>
+    `<Menu Func="Unit" YNC_Tag="${element}"><Cmd_List><Define ID="P1">${element},Cursor_Control,Menu_Control</Define>` +
+    `</Cmd_List>${keys
+      .map(([word, assigned]) => `<Put_1 Func="Event" ID="P1"${assigned ? "" : ' Assigned="No"'}>${word}</Put_1>`)
+      .join("")}</Menu>`;
+  const MAIN_KEYS = menuKeys("Main_Zone", [
+    ["On Screen", true],
+    ["Option", true],
+  ]);
+
+  test("a zone that lists its keys and assigns none of them has none — it does not take the main zone's", () => {
+    const zone2 = menuKeys("Zone_2", [
+      ["On Screen", false],
+      ["Option", false],
+    ]);
+    expect(zonePad(descriptorPuts(MAIN_KEYS + zone2), "Zone_2")).toEqual({});
+    expect(zonePad(descriptorPuts(menuKeys("Main_Zone", [["Option", false]])), "Main_Zone")).toEqual({});
+  });
+
+  test("a zone that lists no keys at all takes the main zone's", () => {
+    expect(zonePad(descriptorPuts(MAIN_KEYS + menuKeys("Zone_2", [])), "Zone_2").menu?.words).toEqual([
+      "On Screen",
+      "Option",
+    ]);
+  });
+
   test("a pad key goes out nested in its declared path, escaped", () => {
     expect(padInner("List_Control,Cursor", "Return to Home")).toBe(
       "<List_Control><Cursor>Return to Home</Cursor></List_Control>",

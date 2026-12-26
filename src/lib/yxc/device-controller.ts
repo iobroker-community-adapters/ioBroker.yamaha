@@ -533,7 +533,7 @@ export class YxcDeviceController {
     }
     // Parents before children (channels before their states) — created in order.
     for (const object of objects) {
-      await this.deps.upsertObject(`${this.deviceId}.${object.id}`, object);
+      await this.publish(object);
     }
     await this.setupSceneLists(capabilities, objects);
     // The model and the firmware as datapoints, from the ONE definition every transport builds them from. MusicCast
@@ -546,7 +546,7 @@ export class YxcDeviceController {
     ];
     const infoEntries = INFO_ENTRIES.filter(entry => info.some(([id, value]) => id === entry.id && value));
     for (const object of catalogToObjects([...infoEntries])) {
-      await this.deps.upsertObject(`${this.deviceId}.${object.id}`, object);
+      await this.publish(object);
     }
     for (const [id, value] of info) {
       if (value) {
@@ -673,7 +673,7 @@ export class YxcDeviceController {
     const parents = new Set<string>();
     for (const entry of this.systemEntries) {
       for (const parent of parentChannels(entry.state, parents)) {
-        await this.deps.upsertObject(`${this.deviceId}.${parent.id}`, parent);
+        await this.publish(parent);
       }
       const common: ObjectDef["common"] = keyedCommon(entry.common);
       const range = entry.rangeId ? capabilities.systemRanges?.[entry.rangeId] : undefined;
@@ -703,7 +703,7 @@ export class YxcDeviceController {
         }
         declared = true;
       }
-      await this.deps.upsertObject(`${this.deviceId}.${entry.state}`, {
+      await this.publish({
         id: entry.state,
         type: "state",
         common,
@@ -754,6 +754,20 @@ export class YxcDeviceController {
   private remember<T>(key: string, probe: () => Promise<T>, isUsable?: (value: T) => boolean): Promise<T> {
     return this.deps.probeMemory.once(key, probe, isUsable);
   }
+
+  /**
+   * Put one object of this device in the tree and remember its id: a write goes only to a datapoint this connection
+   * published (see {@link handleWrite}).
+   *
+   * @param object the definition, its id relative to the device
+   */
+  private async publish(object: ObjectDef): Promise<void> {
+    this.published.add(object.id);
+    await this.deps.upsertObject(`${this.deviceId}.${object.id}`, object);
+  }
+
+  /** The ids this connection published. */
+  private readonly published = new Set<string>();
 
   /**
    * Write a device-originated value — but never after the connection was closed. A poll
@@ -824,6 +838,11 @@ export class YxcDeviceController {
       }
       // The engine says what became of a menu write — the same answer on all three protocols.
       return this.browseEngine.handleWrite(stateId, value);
+    }
+    // A function this device never reported is not written, as on YNCA and XML (Y-29): MusicCast sent the command.
+    if (!this.published.has(stateId)) {
+      this.deps.log.debug(`${this.deviceId}: ${stateId} not written — this device did not report the function`);
+      return "unavailable";
     }
     const { zone: zoneKey, name } = splitZone(stateId);
     // ONE resolution for every scene write, number or title, as on YNCA and XML: a whole number of 1 or more,
@@ -1024,7 +1043,7 @@ export class YxcDeviceController {
     );
     this.browseDriver = driver;
     this.browseEngine = await createBrowseSurface(driver, this.deviceId, {
-      upsertObject: this.deps.upsertObject,
+      upsertObject: (_id, def) => this.publish(def),
       emit: (id, value) => this.emit(id, value),
       log: this.deps.log,
       delay: ms => gate.delay(ms),
@@ -1265,7 +1284,7 @@ export class YxcDeviceController {
     const count = Math.max(declared ?? 0, entries.length, built);
     if (count > built) {
       for (const object of slotListObjects(folder, folderName, count, fields, folderDesc, folderArg)) {
-        await this.deps.upsertObject(`${this.deviceId}.${object.id}`, object);
+        await this.publish(object);
       }
       this.slotCounts.set(folder, count);
     }
@@ -1390,7 +1409,7 @@ export class YxcDeviceController {
       }
       for (const zone of this.zones) {
         for (const def of zoneNameDropdowns(this.capabilities, zone, current[zone])) {
-          await this.deps.upsertObject(`${this.deviceId}.${def.id}`, def);
+          await this.publish(def);
         }
       }
     } catch (e) {
@@ -1528,7 +1547,7 @@ export class YxcDeviceController {
       for (const [band, info] of Object.entries(byBand)) {
         const entries = stationSlotEntries(info);
         if (entries && !common && !this.slotCounts.has("tuner.storedStations")) {
-          await this.deps.upsertObject(`${this.deviceId}.tuner.storedStations`, {
+          await this.publish({
             id: "tuner.storedStations",
             type: "channel",
             common: { name: tName("storedStations"), desc: tName("descStoredStations") },
@@ -1637,7 +1656,7 @@ export class YxcDeviceController {
       }));
       const recall = objects.find(object => object.id === `${zonePrefix(zone.id)}scene.recall`);
       if (recall) {
-        await this.deps.upsertObject(`${this.deviceId}.${recall.id}`, {
+        await this.publish({
           ...recall,
           common: { ...recall.common, states: sceneRecallStates(list) },
           liveLabels: true,
@@ -1645,7 +1664,7 @@ export class YxcDeviceController {
       }
       const surface = sceneListSurface(`${zonePrefix(zone.id)}scene`, list);
       for (const object of surface.objects) {
-        await this.deps.upsertObject(`${this.deviceId}.${object.id}`, object);
+        await this.publish(object);
       }
       for (const { id, value } of surface.values) {
         this.emit(id, value);
@@ -1779,7 +1798,7 @@ export class YxcDeviceController {
     const prefix = zonePrefix(zone);
     for (const def of mapYxcToObjects(this.capabilities, { [zone]: { actualVolumeMode: mode } })) {
       if (def.id === `${prefix}volume` || def.id === `${prefix}advanced.maxVolume`) {
-        await this.deps.upsertObject(`${this.deviceId}.${def.id}`, def);
+        await this.publish(def);
       }
     }
   }
