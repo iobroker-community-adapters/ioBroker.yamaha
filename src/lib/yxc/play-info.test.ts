@@ -57,11 +57,16 @@ describe("parseYxcPlayInfo", () => {
     expect(parseYxcPlayInfo({ play_time: -60000 })).toEqual([
       { id: "player.elapsedTime", value: 0 },
       { id: "player.elapsedTimeText", value: "" },
+      { id: "player.netPlayer.playPosition", value: 0 },
     ]);
     expect(parseYxcPlayInfo({ play_time: -5 })).toEqual([
       { id: "player.elapsedTime", value: -5 },
       { id: "player.elapsedTimeText", value: "-0:05" },
+      // The datapoint one can write a second to starts at 0.
+      { id: "player.netPlayer.playPosition", value: 0 },
     ]);
+    // A CD has no position to jump to.
+    expect(parseYxcPlayInfo({ play_time: 5 }, "cd").map(u => u.id)).not.toContain("player.netPlayer.playPosition");
   });
 
   // The specification's words outside the old tables (YXC Basic §7.2, §8.1; audit 2026-09-24, C14).
@@ -98,6 +103,7 @@ describe("parseYxcPlayInfo", () => {
       // media-player slot, the text is what a visualisation shows.
       { id: "player.elapsedTime", value: 42 },
       { id: "player.elapsedTimeText", value: "0:42" },
+      { id: "player.netPlayer.playPosition", value: 42 },
       { id: "player.totalTime", value: 215 },
       { id: "player.totalTimeText", value: "3:35" },
     ]);

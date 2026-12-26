@@ -4,7 +4,7 @@
   "class": "avReceiver",
   "why": "MusicCast AV receiver of the 2020 generation speaking all three protocols — YNCA, MusicCast and XML on one tree; the device the 2026-09-01 harvest came from (scrubbed)",
   "ynca": {
-    "source": "device-captures/rx-v6a-2026-09-01/ynca-full-sweep.txt (scrubbed: factory input and zone names)",
+    "source": "device-captures/rx-v6a-2026-09-01/ynca-full-sweep.txt (scrubbed: factory input and zone names); zero or empty there: MAIN:TONEBASS from ynca-python RX-A6A.txt, MAIN:TONETREBLE and DAB:DABBITRATE from RX-V500D.txt, ZONE2 tone from RX-A2A.txt",
     "answers": {
       "AIRPLAY:ALBUM": "",
       "AIRPLAY:ARTIST": "",
@@ -24,7 +24,7 @@
       "DAB:AVAIL": "Not Ready",
       "DAB:BAND": "FM",
       "DAB:DABAUDIOMODE": "Mono",
-      "DAB:DABBITRATE": "",
+      "DAB:DABBITRATE": "48",
       "DAB:DABCHLABEL": "",
       "DAB:DABDATETIME": "     '00 00:00",
       "DAB:DABDLSLABEL": "",
@@ -56,8 +56,8 @@
       "MAIN:SLEEP": "Off",
       "MAIN:SOUNDPRG": "Standard",
       "MAIN:STRAIGHT": "On",
-      "MAIN:TONEBASS": "0.0",
-      "MAIN:TONETREBLE": "0.0",
+      "MAIN:TONEBASS": "-5.5",
+      "MAIN:TONETREBLE": "-0.5",
       "MAIN:VOL": "-50.5",
       "NAPSTER:ALBUM": "",
       "NAPSTER:ARTIST": "",
@@ -110,14 +110,14 @@
       "ZONE2:MUTE": "Off",
       "ZONE2:PWR": "Standby",
       "ZONE2:SLEEP": "Off",
-      "ZONE2:TONEBASS": "0.0",
+      "ZONE2:TONEBASS": "3.0",
       "ZONE2:TONEMODE": "Auto",
-      "ZONE2:TONETREBLE": "0.0",
+      "ZONE2:TONETREBLE": "2.0",
       "ZONE2:VOL": "-40.0"
     }
   },
   "yxc": {
-    "source": "device-captures/rx-v6a-2026-09-01/yxc-*.json (scrubbed: neutral device id/serial, factory names, generic list entries)",
+    "source": "device-captures/rx-v6a-2026-09-01/yxc-*.json (scrubbed: neutral device id/serial, factory names, generic list entries); netusb/getPlayInfo: YXC Basic 1.10 §7.2 example answer (200 s of 314 s) with the input recorded here; tuner/getPresetInfo slot 1: YXC Basic 1.10 §6.1 example (all slots empty in the capture); tuner/getPlayInfo dab: the tuned station of RX_A2070_285_208.json; main switched from hdmi1 and zone2 from audio1 to net_radio, so that they listen to the network player",
     "model": "RX-V6A",
     "answers": {
       "system/getFeatures": {
@@ -897,8 +897,8 @@
         "volume": 60,
         "mute": false,
         "max_volume": 161,
-        "input": "hdmi1",
-        "input_text": "HDMI1",
+        "input": "net_radio",
+        "input_text": "NET RADIO",
         "distribution_enable": true,
         "sound_program": "straight",
         "surr_decoder_type": "auto",
@@ -934,8 +934,8 @@
         "volume": 81,
         "mute": false,
         "max_volume": 161,
-        "input": "audio1",
-        "input_text": "AUDIO1",
+        "input": "net_radio",
+        "input_text": "NET RADIO",
         "distribution_enable": true,
         "enhancer": true,
         "tone_control": {
@@ -1007,22 +1007,18 @@
       "netusb/getPlayInfo": {
         "response_code": 0,
         "input": "net_radio",
-        "play_queue_type": "system",
         "playback": "stop",
         "repeat": "off",
-        "shuffle": "off",
-        "play_time": 0,
-        "total_time": 0,
-        "artist": "",
-        "album": "",
-        "track": "",
-        "albumart_url": "",
-        "albumart_id": 6300,
-        "usb_devicetype": "unknown",
-        "auto_stopped": false,
-        "attribute": 16777219,
-        "repeat_available": [],
-        "shuffle_available": []
+        "shuffle": "on",
+        "play_time": 200,
+        "total_time": 314,
+        "artist": "尾崎豊",
+        "album": "壊れた扉から",
+        "track": "Forget-me-not",
+        "albumart_url": "/YamahaRemoteControl/AlbumART/AlbumART.jpg",
+        "albumart_id": 18,
+        "usb_devicetype": "msc",
+        "attribute": 511
       },
       "netusb/getPresetInfo": {
         "response_code": 0,
@@ -1562,30 +1558,30 @@
           "radio_text_b": ""
         },
         "dab": {
-          "preset": 0,
-          "id": 0,
-          "status": "not_ready",
-          "freq": 0,
+          "preset": 1,
+          "id": 8,
+          "status": "ready",
+          "freq": 180064,
           "category": "primary",
-          "audio_mode": "mono",
-          "bit_rate": 0,
-          "quality": 0,
-          "tune_aid": 0,
+          "audio_mode": "stereo",
+          "bit_rate": 72,
+          "quality": 95,
+          "tune_aid": 88,
           "off_air": false,
-          "dab_plus": false,
-          "program_type": "",
-          "ch_label": "",
-          "service_label": "",
-          "dls": "",
-          "ensemble_label": ""
+          "dab_plus": true,
+          "program_type": "Pop",
+          "ch_label": " 5D",
+          "service_label": "ENERGY ",
+          "dls": "ONAIR: ROBIN SCHULZ FEAT. KIDDO - All We Got - ENERGY - HIT MUSIC ONLY !",
+          "ensemble_label": "DAB+ Austria "
         }
       },
       "tuner/getPresetInfo": {
         "response_code": 0,
         "preset_info": [
           {
-            "band": "unknown",
-            "number": 0,
+            "band": "fm",
+            "number": 87500,
             "hd_program": 0,
             "text": ""
           },
@@ -1844,6 +1840,252 @@
       },
       "clock/getSettings": {
         "response_code": 0
+      },
+      "tuner/getPresetInfo?band=dab": {
+        "response_code": 0,
+        "preset_info": [
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          },
+          {
+            "band": "unknown",
+            "number": 0,
+            "hd_program": 0,
+            "text": ""
+          }
+        ],
+        "func_list": ["clear", "move"]
       }
     }
   },

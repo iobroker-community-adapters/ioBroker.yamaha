@@ -1,4 +1,34 @@
 {
+  "cd-nt670d.player.elapsedTime": {
+    "id": "cd-nt670d.player.elapsedTime",
+    "recorded": 100,
+    "unit": "s",
+    "file": "test/fixtures/inventory/cdnt670d.json"
+  },
+  "cd-nt670d.player.netPlayer.playPosition": {
+    "id": "cd-nt670d.player.netPlayer.playPosition",
+    "recorded": 200,
+    "unit": "s",
+    "file": "test/fixtures/inventory/cdnt670d.json"
+  },
+  "cd-nt670d.player.totalTime": {
+    "id": "cd-nt670d.player.totalTime",
+    "recorded": 300,
+    "unit": "s",
+    "file": "test/fixtures/inventory/cdnt670d.json"
+  },
+  "cd-nt670d.tuner.dab.bitRate": {
+    "id": "cd-nt670d.tuner.dab.bitRate",
+    "recorded": 128,
+    "unit": "kbps",
+    "file": "test/fixtures/inventory/cdnt670d.json"
+  },
+  "cd-nt670d.tuner.frequency": {
+    "id": "cd-nt670d.tuner.frequency",
+    "recorded": 87500,
+    "unit": "kHz",
+    "file": "test/fixtures/inventory/cdnt670d.json"
+  },
   "htr-4069-5023.multiroom.zoneB.volume": {
     "id": "htr-4069-5023.multiroom.zoneB.volume",
     "recorded": -345,
@@ -17,6 +47,36 @@
     "unit": "s",
     "file": "test/fixtures/inventory/isx18d.json"
   },
+  "isx-18d-5c73.player.elapsedTime": {
+    "id": "isx-18d-5c73.player.elapsedTime",
+    "recorded": 200,
+    "unit": "s",
+    "file": "test/fixtures/inventory/isx18d.json"
+  },
+  "isx-18d-5c73.player.netPlayer.playPosition": {
+    "id": "isx-18d-5c73.player.netPlayer.playPosition",
+    "recorded": 200,
+    "unit": "s",
+    "file": "test/fixtures/inventory/isx18d.json"
+  },
+  "isx-18d-5c73.player.totalTime": {
+    "id": "isx-18d-5c73.player.totalTime",
+    "recorded": 314,
+    "unit": "s",
+    "file": "test/fixtures/inventory/isx18d.json"
+  },
+  "isx-18d-5c73.tuner.dab.bitRate": {
+    "id": "isx-18d-5c73.tuner.dab.bitRate",
+    "recorded": 72,
+    "unit": "kbps",
+    "file": "test/fixtures/inventory/isx18d.json"
+  },
+  "isx-18d-5c73.tuner.frequency": {
+    "id": "isx-18d-5c73.tuner.frequency",
+    "recorded": 180064,
+    "unit": "kHz",
+    "file": "test/fixtures/inventory/isx18d.json"
+  },
   "r-n500.tuner.frequency": {
     "id": "r-n500.tuner.frequency",
     "recorded": 99.2,
@@ -29,6 +89,18 @@
     "unit": "dB",
     "file": "test/fixtures/inventory/rn500.json"
   },
+  "rx-a2a-e7d3.multiroom.*.player.elapsedTime": {
+    "id": "rx-a2a-e7d3.multiroom.zone2.player.elapsedTime",
+    "recorded": 200,
+    "unit": "s",
+    "file": "test/fixtures/inventory/rxa2070.json"
+  },
+  "rx-a2a-e7d3.multiroom.*.player.totalTime": {
+    "id": "rx-a2a-e7d3.multiroom.zone2.player.totalTime",
+    "recorded": 314,
+    "unit": "s",
+    "file": "test/fixtures/inventory/rxa2070.json"
+  },
   "rx-a2a-e7d3.multiroom.*.sound.bass": {
     "id": "rx-a2a-e7d3.multiroom.zone2.sound.bass",
     "recorded": 3,
@@ -38,6 +110,42 @@
   "rx-a2a-e7d3.multiroom.*.sound.treble": {
     "id": "rx-a2a-e7d3.multiroom.zone2.sound.treble",
     "recorded": 2,
+    "unit": "dB",
+    "file": "test/fixtures/inventory/rxa2070.json"
+  },
+  "rx-a2a-e7d3.multiroom.*.volume": {
+    "id": "rx-a2a-e7d3.multiroom.zone3.volume",
+    "recorded": -40,
+    "unit": "dB",
+    "file": "test/fixtures/inventory/rxa2070.json"
+  },
+  "rx-a2a-e7d3.player.elapsedTime": {
+    "id": "rx-a2a-e7d3.player.elapsedTime",
+    "recorded": 200,
+    "unit": "s",
+    "file": "test/fixtures/inventory/rxa2070.json"
+  },
+  "rx-a2a-e7d3.player.netPlayer.playPosition": {
+    "id": "rx-a2a-e7d3.player.netPlayer.playPosition",
+    "recorded": 200,
+    "unit": "s",
+    "file": "test/fixtures/inventory/rxa2070.json"
+  },
+  "rx-a2a-e7d3.player.totalTime": {
+    "id": "rx-a2a-e7d3.player.totalTime",
+    "recorded": 314,
+    "unit": "s",
+    "file": "test/fixtures/inventory/rxa2070.json"
+  },
+  "rx-a2a-e7d3.sound.bass": {
+    "id": "rx-a2a-e7d3.sound.bass",
+    "recorded": -5.5,
+    "unit": "dB",
+    "file": "test/fixtures/inventory/rxa2070.json"
+  },
+  "rx-a2a-e7d3.sound.treble": {
+    "id": "rx-a2a-e7d3.sound.treble",
+    "recorded": -0.5,
     "unit": "dB",
     "file": "test/fixtures/inventory/rxa2070.json"
   },
@@ -59,10 +167,52 @@
     "unit": "dB",
     "file": "test/fixtures/inventory/rxa2070.json"
   },
+  "rx-a3080-9093.multiroom.*.player.elapsedTime": {
+    "id": "rx-a3080-9093.multiroom.zone2.player.elapsedTime",
+    "recorded": 200,
+    "unit": "s",
+    "file": "test/fixtures/inventory/rxa3080.json"
+  },
+  "rx-a3080-9093.multiroom.*.player.totalTime": {
+    "id": "rx-a3080-9093.multiroom.zone2.player.totalTime",
+    "recorded": 314,
+    "unit": "s",
+    "file": "test/fixtures/inventory/rxa3080.json"
+  },
   "rx-a3080-9093.multiroom.*.volume": {
     "id": "rx-a3080-9093.multiroom.zone2.volume",
     "recorded": -40,
     "unit": "dB",
+    "file": "test/fixtures/inventory/rxa3080.json"
+  },
+  "rx-a3080-9093.player.elapsedTime": {
+    "id": "rx-a3080-9093.player.elapsedTime",
+    "recorded": 200,
+    "unit": "s",
+    "file": "test/fixtures/inventory/rxa3080.json"
+  },
+  "rx-a3080-9093.player.netPlayer.playPosition": {
+    "id": "rx-a3080-9093.player.netPlayer.playPosition",
+    "recorded": 200,
+    "unit": "s",
+    "file": "test/fixtures/inventory/rxa3080.json"
+  },
+  "rx-a3080-9093.player.totalTime": {
+    "id": "rx-a3080-9093.player.totalTime",
+    "recorded": 314,
+    "unit": "s",
+    "file": "test/fixtures/inventory/rxa3080.json"
+  },
+  "rx-a3080-9093.tuner.dab.bitRate": {
+    "id": "rx-a3080-9093.tuner.dab.bitRate",
+    "recorded": 72,
+    "unit": "kbps",
+    "file": "test/fixtures/inventory/rxa3080.json"
+  },
+  "rx-a3080-9093.tuner.frequency": {
+    "id": "rx-a3080-9093.tuner.frequency",
+    "recorded": 180064,
+    "unit": "kHz",
     "file": "test/fixtures/inventory/rxa3080.json"
   },
   "rx-a3080-9093.volume": {
@@ -89,6 +239,18 @@
     "unit": "dB·dm/m",
     "file": "test/fixtures/inventory/rxv3900.json"
   },
+  "rx-v473.sound.bass": {
+    "id": "rx-v473.sound.bass",
+    "recorded": 6,
+    "unit": "dB",
+    "file": "test/fixtures/inventory/rxv473.json"
+  },
+  "rx-v473.sound.treble": {
+    "id": "rx-v473.sound.treble",
+    "recorded": 6,
+    "unit": "dB",
+    "file": "test/fixtures/inventory/rxv473.json"
+  },
   "rx-v473.tuner.frequency": {
     "id": "rx-v473.tuner.frequency",
     "recorded": 98.1,
@@ -101,11 +263,125 @@
     "unit": "dB",
     "file": "test/fixtures/inventory/rxv473.json"
   },
+  "rx-v673-ffff.advanced.initialVolume.level": {
+    "id": "rx-v673-ffff.advanced.initialVolume.level",
+    "recorded": -55,
+    "unit": "dB",
+    "file": "test/fixtures/inventory/rxv673.json"
+  },
+  "rx-v673-ffff.advanced.maxVolume": {
+    "id": "rx-v673-ffff.advanced.maxVolume",
+    "recorded": 16.5,
+    "unit": "dB",
+    "file": "test/fixtures/inventory/rxv673.json"
+  },
+  "rx-v673-ffff.multiroom.*.advanced.initialVolume.level": {
+    "id": "rx-v673-ffff.multiroom.zone2.advanced.initialVolume.level",
+    "recorded": -40,
+    "unit": "dB",
+    "file": "test/fixtures/inventory/rxv673.json"
+  },
+  "rx-v673-ffff.multiroom.*.advanced.maxVolume": {
+    "id": "rx-v673-ffff.multiroom.zone2.advanced.maxVolume",
+    "recorded": 16.5,
+    "unit": "dB",
+    "file": "test/fixtures/inventory/rxv673.json"
+  },
+  "rx-v673-ffff.multiroom.*.volume": {
+    "id": "rx-v673-ffff.multiroom.zone2.volume",
+    "recorded": 2.5,
+    "unit": "dB",
+    "file": "test/fixtures/inventory/rxv673.json"
+  },
+  "rx-v673-ffff.sound.bass": {
+    "id": "rx-v673-ffff.sound.bass",
+    "recorded": 3,
+    "unit": "dB",
+    "file": "test/fixtures/inventory/rxv673.json"
+  },
+  "rx-v673-ffff.sound.subwooferTrim": {
+    "id": "rx-v673-ffff.sound.subwooferTrim",
+    "recorded": 3,
+    "unit": "dB",
+    "file": "test/fixtures/inventory/rxv673.json"
+  },
+  "rx-v673-ffff.sound.treble": {
+    "id": "rx-v673-ffff.sound.treble",
+    "recorded": 6,
+    "unit": "dB",
+    "file": "test/fixtures/inventory/rxv673.json"
+  },
+  "rx-v673-ffff.tuner.frequency": {
+    "id": "rx-v673-ffff.tuner.frequency",
+    "recorded": 93.1,
+    "unit": "MHz",
+    "file": "test/fixtures/inventory/rxv673.json"
+  },
   "rx-v673-ffff.volume": {
     "id": "rx-v673-ffff.volume",
-    "recorded": -800,
-    "unit": "dB·dm/m",
+    "recorded": -55,
+    "unit": "dB",
     "file": "test/fixtures/inventory/rxv673.json"
+  },
+  "rx-v6a.multiroom.*.player.elapsedTime": {
+    "id": "rx-v6a.multiroom.zone2.player.elapsedTime",
+    "recorded": 200,
+    "unit": "s",
+    "file": "test/fixtures/inventory/rxv6a.json"
+  },
+  "rx-v6a.multiroom.*.player.totalTime": {
+    "id": "rx-v6a.multiroom.zone2.player.totalTime",
+    "recorded": 314,
+    "unit": "s",
+    "file": "test/fixtures/inventory/rxv6a.json"
+  },
+  "rx-v6a.multiroom.*.sound.bass": {
+    "id": "rx-v6a.multiroom.zone2.sound.bass",
+    "recorded": 3,
+    "unit": "dB",
+    "file": "test/fixtures/inventory/rxv6a.json"
+  },
+  "rx-v6a.multiroom.*.sound.treble": {
+    "id": "rx-v6a.multiroom.zone2.sound.treble",
+    "recorded": 2,
+    "unit": "dB",
+    "file": "test/fixtures/inventory/rxv6a.json"
+  },
+  "rx-v6a.player.elapsedTime": {
+    "id": "rx-v6a.player.elapsedTime",
+    "recorded": 200,
+    "unit": "s",
+    "file": "test/fixtures/inventory/rxv6a.json"
+  },
+  "rx-v6a.player.netPlayer.playPosition": {
+    "id": "rx-v6a.player.netPlayer.playPosition",
+    "recorded": 200,
+    "unit": "s",
+    "file": "test/fixtures/inventory/rxv6a.json"
+  },
+  "rx-v6a.player.totalTime": {
+    "id": "rx-v6a.player.totalTime",
+    "recorded": 314,
+    "unit": "s",
+    "file": "test/fixtures/inventory/rxv6a.json"
+  },
+  "rx-v6a.sound.bass": {
+    "id": "rx-v6a.sound.bass",
+    "recorded": -5.5,
+    "unit": "dB",
+    "file": "test/fixtures/inventory/rxv6a.json"
+  },
+  "rx-v6a.sound.treble": {
+    "id": "rx-v6a.sound.treble",
+    "recorded": -0.5,
+    "unit": "dB",
+    "file": "test/fixtures/inventory/rxv6a.json"
+  },
+  "rx-v6a.tuner.dab.bitRate": {
+    "id": "rx-v6a.tuner.dab.bitRate",
+    "recorded": 72,
+    "unit": "kbps",
+    "file": "test/fixtures/inventory/rxv6a.json"
   },
   "rx-v6a.tuner.frequency": {
     "id": "rx-v6a.tuner.frequency",
@@ -113,10 +389,88 @@
     "unit": "MHz",
     "file": "test/fixtures/inventory/rxv6a.json"
   },
+  "rx-v6a.tuner.storedStations.fm.*.frequency": {
+    "id": "rx-v6a.tuner.storedStations.fm.1.frequency",
+    "recorded": 87500,
+    "unit": "kHz",
+    "file": "test/fixtures/inventory/rxv6a.json"
+  },
+  "wx-030-7553.player.elapsedTime": {
+    "id": "wx-030-7553.player.elapsedTime",
+    "recorded": 200,
+    "unit": "s",
+    "file": "test/fixtures/inventory/wx030.json"
+  },
+  "wx-030-7553.player.netPlayer.playPosition": {
+    "id": "wx-030-7553.player.netPlayer.playPosition",
+    "recorded": 200,
+    "unit": "s",
+    "file": "test/fixtures/inventory/wx030.json"
+  },
+  "wx-030-7553.player.totalTime": {
+    "id": "wx-030-7553.player.totalTime",
+    "recorded": 314,
+    "unit": "s",
+    "file": "test/fixtures/inventory/wx030.json"
+  },
   "wx-051-5663.clock.alarm.fadeInterval": {
     "id": "wx-051-5663.clock.alarm.fadeInterval",
     "recorded": 180,
     "unit": "s",
     "file": "test/fixtures/inventory/wx051.json"
+  },
+  "wx-051-5663.player.elapsedTime": {
+    "id": "wx-051-5663.player.elapsedTime",
+    "recorded": 200,
+    "unit": "s",
+    "file": "test/fixtures/inventory/wx051.json"
+  },
+  "wx-051-5663.player.netPlayer.playPosition": {
+    "id": "wx-051-5663.player.netPlayer.playPosition",
+    "recorded": 200,
+    "unit": "s",
+    "file": "test/fixtures/inventory/wx051.json"
+  },
+  "wx-051-5663.player.totalTime": {
+    "id": "wx-051-5663.player.totalTime",
+    "recorded": 314,
+    "unit": "s",
+    "file": "test/fixtures/inventory/wx051.json"
+  },
+  "yas-408-3d43.player.elapsedTime": {
+    "id": "yas-408-3d43.player.elapsedTime",
+    "recorded": 200,
+    "unit": "s",
+    "file": "test/fixtures/inventory/yas408.json"
+  },
+  "yas-408-3d43.player.netPlayer.playPosition": {
+    "id": "yas-408-3d43.player.netPlayer.playPosition",
+    "recorded": 200,
+    "unit": "s",
+    "file": "test/fixtures/inventory/yas408.json"
+  },
+  "yas-408-3d43.player.totalTime": {
+    "id": "yas-408-3d43.player.totalTime",
+    "recorded": 314,
+    "unit": "s",
+    "file": "test/fixtures/inventory/yas408.json"
+  },
+  "ysp-1600-7073.player.elapsedTime": {
+    "id": "ysp-1600-7073.player.elapsedTime",
+    "recorded": 200,
+    "unit": "s",
+    "file": "test/fixtures/inventory/ysp1600.json"
+  },
+  "ysp-1600-7073.player.netPlayer.playPosition": {
+    "id": "ysp-1600-7073.player.netPlayer.playPosition",
+    "recorded": 200,
+    "unit": "s",
+    "file": "test/fixtures/inventory/ysp1600.json"
+  },
+  "ysp-1600-7073.player.totalTime": {
+    "id": "ysp-1600-7073.player.totalTime",
+    "recorded": 314,
+    "unit": "s",
+    "file": "test/fixtures/inventory/ysp1600.json"
   }
 }

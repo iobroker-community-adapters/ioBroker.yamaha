@@ -4,7 +4,7 @@
   "class": "avReceiver",
   "why": "2012 generation, YNCA only (no MusicCast) — the device behind #613",
   "ynca": {
-    "source": "ynca-python/logs/RX-V473.txt",
+    "source": "ynca-python/logs/RX-V473.txt; MAIN:TONEBASS and MAIN:TONETREBLE from RX-V475.txt (zero in this log)",
     "answers": {
       "AIRPLAY:ALBUM": "",
       "AIRPLAY:ARTIST": "",
@@ -33,8 +33,8 @@
       "MAIN:SLEEP": "Off",
       "MAIN:SOUNDPRG": "Music Video",
       "MAIN:STRAIGHT": "On",
-      "MAIN:TONEBASS": "0.0",
-      "MAIN:TONETREBLE": "0.0",
+      "MAIN:TONEBASS": "6.0",
+      "MAIN:TONETREBLE": "6.0",
       "MAIN:VOL": "-40.0",
       "MAIN:ZONENAME": "Main",
       "NETRADIO:ALBUM": "",

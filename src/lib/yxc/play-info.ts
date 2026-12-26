@@ -96,6 +96,10 @@ export function parseYxcPlayInfo(
     updates.push({ id: "player.elapsedTime", value: elapsed });
     updates.push({ id: "player.elapsedTimeText", value: formatPlayTime(elapsed) });
   }
+  if (block === "netusb" && typeof elapsed === "number") {
+    // The datapoint that jumps within the track shows where the player is; a time before the start is its beginning.
+    updates.push({ id: "player.netPlayer.playPosition", value: Math.max(0, elapsed) });
+  }
   const total = info.total_time;
   if (typeof total === "number") {
     updates.push({ id: "player.totalTime", value: total });

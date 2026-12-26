@@ -1238,6 +1238,7 @@ describe("YxcDeviceController", () => {
     await flush();
     expect(s.client.calls.filter(c => c.method === "getPlayInfo")).toEqual([]);
     expect(s.acks).toContainEqual({ id: "living.player.elapsedTime", value: 12 });
+    expect(s.acks).toContainEqual({ id: "living.player.netPlayer.playPosition", value: 12 });
     // A push that says the metadata changed still re-reads the block, as before.
     s.fire.push?.({ netusb: { play_time: 13, play_info_updated: true } });
     await flush();

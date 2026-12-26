@@ -4,7 +4,7 @@
   "class": "cdSystem",
   "why": "CD receiver: the cd.* block and the fifth device class",
   "yxc": {
-    "source": "yamaha-yxc-nodejs lib/data/cd_nt670d_getFeatures.json",
+    "source": "yamaha-yxc-nodejs lib/data/cd_nt670d_getFeatures.json; no other answer was recorded: netusb, cd and tuner getPlayInfo are the example answers of YXC Basic 1.10 (§7.2, §8.1, §6.2), main plays the CD",
     "model": "CD-NT670D",
     "answers": {
       "system/getFeatures": {
@@ -207,6 +207,82 @@
         },
         "distribution": {
           "server_zone_list": ["main"]
+        }
+      },
+      "main/getStatus": {
+        "response_code": 0,
+        "power": "on",
+        "volume": 0,
+        "mute": false,
+        "input": "cd"
+      },
+      "netusb/getPlayInfo": {
+        "response_code": 0,
+        "input": "usb",
+        "playback": "stop",
+        "repeat": "off",
+        "shuffle": "on",
+        "play_time": 200,
+        "total_time": 314,
+        "artist": "尾崎豊",
+        "album": "壊れた扉から",
+        "track": "Forget-me-not",
+        "albumart_url": "/YamahaRemoteControl/AlbumART/AlbumART.jpg",
+        "albumart_id": 18,
+        "usb_devicetype": "msc",
+        "attribute": 511
+      },
+      "cd/getPlayInfo": {
+        "response_code": 0,
+        "device_status": "ready",
+        "playback": "play",
+        "repeat": "all",
+        "shuffle": "on",
+        "play_time": 100,
+        "total_time": 300,
+        "track_number": 5,
+        "total_tracks": 13,
+        "artist": "Mr.Children",
+        "album": "SUPERMARKET FANTASY",
+        "track": "GIFT"
+      },
+      "tuner/getPlayInfo": {
+        "response_code": 0,
+        "band": "fm",
+        "auto_scan": false,
+        "am": {
+          "preset": 8,
+          "freq": 531,
+          "tuned": true
+        },
+        "fm": {
+          "preset": 0,
+          "freq": 87500,
+          "tuned": true
+        },
+        "rds": {
+          "program_type": "Affairs",
+          "program_service": "RDS PS",
+          "radio_text_a": "RDS Radio Text A",
+          "radio_text_b": "RDS Radio Text B"
+        },
+        "dab": {
+          "preset": 10,
+          "id": 10000,
+          "status": "ready",
+          "freq": 22564,
+          "category": "primary",
+          "audio_mode": "stereo",
+          "bit_rate": 128,
+          "quality": 90,
+          "tune_aid": 80,
+          "off_air": false,
+          "dab_plus": false,
+          "program_type": "Pop Music",
+          "ch_label": "12D",
+          "service_label": "BBC Radio 1",
+          "dls": "The Chart Game: www.bbc.co.uk/radio2",
+          "ensemble_label": "BBC Network DAB"
         }
       }
     }

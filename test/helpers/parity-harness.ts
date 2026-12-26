@@ -1,6 +1,7 @@
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import type { ObjectDef } from "../../src/lib/catalog/types";
 import type { Transport } from "../../src/lib/catalog/owner-policy";
+import { HOST_HOLD } from "../../src/lib/host-hold";
 import { CommandGate } from "../../src/lib/lifecycle/command-gate";
 import { ProbeMemory } from "../../src/lib/lifecycle/probe-memory";
 import { DISCOVERY_SCHEMA } from "../../src/lib/lifecycle/discovery-schema";
@@ -59,7 +60,9 @@ const silent = { debug: (): void => undefined, info: (): void => undefined, warn
 
 /**
  * Start the inventory's fixture devices and route their addresses to them (the inventory hook, loaded into this
- * process). Returns the devices and a stopper.
+ * process). Returns the devices and a stopper. Until it stops, a call past a receiver's HTTP windows waits for its place
+ * as in the running adapter: without timers the hold refuses it, and the presses of one protocol then kept the next one
+ * from connecting (RX-V6A, 50 calls within a second).
  *
  * @returns the devices and the stopper
  */
@@ -78,7 +81,17 @@ export async function startFixtures(): Promise<{ devices: FixtureDevice[]; stop:
     ip: f.ip,
     transports: (["ynca", "yxc", "xml"] as const).filter(t => f[t] !== undefined),
   }));
-  return { devices, stop: running.stop };
+  const releaseHostHold = HOST_HOLD.attach({
+    schedule: (handler, ms) => setTimeout(handler, ms),
+    cancel: handle => clearTimeout(handle as NodeJS.Timeout),
+  });
+  return {
+    devices,
+    stop: async () => {
+      releaseHostHold();
+      await running.stop();
+    },
+  };
 }
 
 /**

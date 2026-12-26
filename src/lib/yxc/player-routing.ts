@@ -33,6 +33,15 @@ export interface PlayerRoutingDeps {
 export type PlayerCall = { run: (client: YxcClientLike) => Promise<unknown>; player: YxcPlayer } | { notSent: string };
 
 /**
+ * Whether a datapoint belongs to the source itself, not to the zones listening to it: the CD drive's own and the play
+ * position of the network player.
+ *
+ * @param id the datapoint id
+ * @returns whether it is written once, without a zone
+ */
+const isSourceOwn = (id: string): boolean => id.startsWith("player.cd.") || id === "player.netPlayer.playPosition";
+
+/**
  * Which media source feeds which zone's "now playing" block, and which zone a recall goes to (v2.0.0 routing) —
  * out of the 2.4k-line controller (review 2026-10-05, D): the decisions here are pure, the controller keeps the
  * requests. A zone plays a media source when its input IS that source: `cd` for the disc, the network player's
@@ -188,7 +197,7 @@ export class YxcPlayerRouting {
 
   /**
    * Route one source's play info into the block of every zone listening to it, clearing the block of a zone
-   * that left it. Drive-own `player.cd.*` extras are device-global and written once, unprefixed.
+   * that left it. What belongs to the source itself is device-global and written once, unprefixed ({@link isSourceOwn}).
    *
    * @param block the source the updates came from
    * @param updates the parsed flat player updates
@@ -213,7 +222,7 @@ export class YxcPlayerRouting {
       }
     }
     for (const update of updates) {
-      if (update.id.startsWith("player.cd.")) {
+      if (isSourceOwn(update.id)) {
         this.deps.emit(update.id, update.value);
       }
     }
@@ -327,7 +336,7 @@ export class YxcPlayerRouting {
   private emitBlock(zone: string, updates: readonly StateValue[]): void {
     const prefix = zonePrefix(zone);
     for (const update of updates) {
-      if (!update.id.startsWith("player.cd.")) {
+      if (!isSourceOwn(update.id)) {
         this.deps.emit(`${prefix}${update.id}`, update.value);
       }
     }

@@ -218,7 +218,9 @@ function startHttp(fixture) {
       const endpoint = url.pathname.replace(/^\/YamahaExtendedControl\/v\d+\//, "");
       // A setter the device declares is accepted; the inventory only needs the object to exist,
       // and a refusal here would be a device verdict the capture does not support.
+      // An answer that depends on the query (the stored stations of one band) stands under its full address.
       let body =
+        yxc[endpoint + url.search] ??
         yxc[endpoint] ??
         (/^[a-z]+\/(set|toggle|recall|start|stop|manage|prepare)/.test(endpoint)
           ? { response_code: 0 }

@@ -89,6 +89,7 @@ an issue, attach the diagnostics report from the **Expert** tab of the instance 
 - (krobipd) Fixed: The cover address is again exactly the one the receiver reports, nothing is appended to it anymore
 - (krobipd) Changed: Datapoints of zones 2 to 4, Zone B, list slots and source presets name their zone, slot or source ("Zone 2 Mute"); the ids stay
 - (krobipd) Fixed: The alarm's repeat switch is named "Alarm repeat", and a radio without RDS gets no radio text values anymore
+- (krobipd) Fixed: The network player's play position shows the running second; before, it stayed empty until you wrote to it
 - (krobipd) Changed: Text, model, firmware, tuner frequency and play time datapoints carry the standard roles; several translations are fixed
 - (krobipd) New: Receivers from 2008 to 2011 offer bass, treble, Pure Direct, Adaptive DRC and more over XML, wherever they answer
 - (krobipd) Fixed: The sound program of the RX-V2065 and HTR-6295 is shown and can be set

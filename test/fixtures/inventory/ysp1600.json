@@ -4,7 +4,7 @@
   "class": "soundbar",
   "why": "soundbar: MusicCast only, its own sound programs",
   "yxc": {
-    "source": "yamaha-yxc-nodejs lib/data/YSP1600_312_208.json",
+    "source": "yamaha-yxc-nodejs lib/data/YSP1600_312_208.json; netusb/getPlayInfo: YXC Basic 1.10 §7.2 example answer (200 s of 314 s) with the input recorded here; main switched from hdmi to net_radio, so that the zone listens to it",
     "model": "YSP-1600",
     "answers": {
       "system/getDeviceInfo": {
@@ -453,22 +453,18 @@
       "netusb/getPlayInfo": {
         "response_code": 0,
         "input": "net_radio",
-        "play_queue_type": "system",
         "playback": "stop",
         "repeat": "off",
-        "shuffle": "off",
-        "play_time": 0,
-        "total_time": 0,
-        "artist": "Hit Radio N1 (Nuremberg/German)",
-        "album": "",
-        "track": "",
-        "albumart_url": "",
-        "albumart_id": 1807,
-        "usb_devicetype": "unknown",
-        "auto_stopped": false,
-        "attribute": 16785411,
-        "repeat_available": [],
-        "shuffle_available": []
+        "shuffle": "on",
+        "play_time": 200,
+        "total_time": 314,
+        "artist": "尾崎豊",
+        "album": "壊れた扉から",
+        "track": "Forget-me-not",
+        "albumart_url": "/YamahaRemoteControl/AlbumART/AlbumART.jpg",
+        "albumart_id": 18,
+        "usb_devicetype": "msc",
+        "attribute": 511
       },
       "netusb/getPresetInfo": {
         "response_code": 0,
@@ -935,7 +931,7 @@
         "volume": 30,
         "mute": false,
         "max_volume": 100,
-        "input": "hdmi",
+        "input": "net_radio",
         "distribution_enable": true,
         "sound_program": "stereo",
         "clear_voice": false,

@@ -531,7 +531,7 @@ function netusbObjects(capabilities: YxcCapabilities): ObjectDef[] {
   const favourites = { min: 1, max: capabilities.netusbSlots?.presets };
   objects.push(actionState("player.netPlayer.presetSave", "storeFavourite", "descStoreFavourite", favourites));
   objects.push(actionState("player.netPlayer.presetClear", "clearFavourite", "descClearFavourite", favourites));
-  const jump = actionState("player.netPlayer.playPosition", "jumpToPosition", "descJumpToPosition", { min: 0 });
+  const jump = actionState("player.netPlayer.playPosition", "playPosition", "descPlayPosition", { min: 0 });
   objects.push({ ...jump, common: { ...jump.common, unit: "s", role: "media.elapsed" } });
   objects.push({
     id: "player.netPlayer.recallRecent",

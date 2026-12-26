@@ -4,7 +4,7 @@
   "class": "avReceiver",
   "why": "MusicCast AV receiver that also speaks YNCA — the common case, and the only combination where the owner policy has to decide between two live transports",
   "ynca": {
-    "source": "ynca-python/logs/RX-A2A.txt",
+    "source": "ynca-python/logs/RX-A2A.txt; MAIN:TONEBASS from RX-A6A.txt, MAIN:TONETREBLE from RX-V500D.txt (zero in this log)",
     "answers": {
       "AIRPLAY:ALBUM": "",
       "AIRPLAY:ARTIST": "",
@@ -40,8 +40,8 @@
       "MAIN:SLEEP": "Off",
       "MAIN:SOUNDPRG": "Surround Decoder",
       "MAIN:STRAIGHT": "On",
-      "MAIN:TONEBASS": "0.0",
-      "MAIN:TONETREBLE": "0.0",
+      "MAIN:TONEBASS": "-5.5",
+      "MAIN:TONETREBLE": "-0.5",
       "MAIN:VOL": "-40.0",
       "NAPSTER:ALBUM": "",
       "NAPSTER:ARTIST": "",
@@ -96,7 +96,7 @@
     }
   },
   "yxc": {
-    "source": "yamaha-yxc-nodejs lib/data/RX_A2070_285_208.json",
+    "source": "yamaha-yxc-nodejs lib/data/RX_A2070_285_208.json; netusb/getPlayInfo: YXC Basic 1.10 §7.2 example answer (200 s of 314 s) with the input recorded here; zone2/zone3 getStatus: yamaha-yxc-nodejs lib/data/RX_A2070_287_208.json; zone2 switched from av1 to server, so that it listens to the network player",
     "model": "RX-A2070",
     "answers": {
       "system/getFeatures": {
@@ -639,22 +639,18 @@
       "netusb/getPlayInfo": {
         "response_code": 0,
         "input": "server",
-        "play_queue_type": "system",
         "playback": "stop",
         "repeat": "off",
-        "shuffle": "off",
-        "play_time": 0,
-        "total_time": 0,
-        "artist": "Max Richter",
-        "album": "Voices",
-        "track": "Mercy (voiceless mix)",
-        "albumart_url": "/YamahaRemoteControl/AlbumART/AlbumART5419.jpg",
-        "albumart_id": 5419,
-        "usb_devicetype": "unknown",
-        "auto_stopped": false,
-        "attribute": 83902583,
-        "repeat_available": ["off", "one", "all"],
-        "shuffle_available": ["off", "on"]
+        "shuffle": "on",
+        "play_time": 200,
+        "total_time": 314,
+        "artist": "尾崎豊",
+        "album": "壊れた扉から",
+        "track": "Forget-me-not",
+        "albumart_url": "/YamahaRemoteControl/AlbumART/AlbumART.jpg",
+        "albumart_id": 18,
+        "usb_devicetype": "msc",
+        "attribute": 511
       },
       "main/getStatus": {
         "response_code": 0,
@@ -722,6 +718,55 @@
           "dls": "ONAIR: ROBIN SCHULZ FEAT. KIDDO - All We Got - ENERGY - HIT MUSIC ONLY !",
           "ensemble_label": "DAB+ Austria "
         }
+      },
+      "zone2/getStatus": {
+        "response_code": 0,
+        "power": "standby",
+        "sleep": 0,
+        "volume": 81,
+        "mute": false,
+        "max_volume": 161,
+        "input": "server",
+        "distribution_enable": true,
+        "enhancer": true,
+        "tone_control": {
+          "mode": "auto",
+          "bass": 0,
+          "treble": 0
+        },
+        "link_control": "standard",
+        "link_audio_quality": "uncompressed",
+        "disable_flags": 0,
+        "actual_volume": {
+          "mode": "db",
+          "value": -40,
+          "unit": "dB"
+        },
+        "contents_display": false,
+        "party_enable": false
+      },
+      "zone3/getStatus": {
+        "response_code": 0,
+        "power": "standby",
+        "sleep": 0,
+        "volume": 81,
+        "mute": false,
+        "max_volume": 161,
+        "input": "av1",
+        "distribution_enable": false,
+        "enhancer": true,
+        "tone_control": {
+          "mode": "auto",
+          "bass": 0,
+          "treble": 0
+        },
+        "disable_flags": 0,
+        "actual_volume": {
+          "mode": "db",
+          "value": -40,
+          "unit": "dB"
+        },
+        "party_enable": false
       }
     }
   }

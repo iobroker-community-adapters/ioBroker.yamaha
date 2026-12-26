@@ -95,6 +95,6 @@
     "ip": "10.10.0.24",
     "deviceId": "rx-v673-ffff",
     "class": "avReceiver",
-    "why": "2012 generation, XML without a device description: what the adapter then shows read-only (dialogue level)"
+    "why": "2012 generation, YNCA and XML with its own device description: tone, subwoofer trim and volume limit set by its owner"
   }
 ]

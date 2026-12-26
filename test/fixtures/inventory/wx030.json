@@ -4,7 +4,7 @@
   "class": "speaker",
   "why": "wireless speaker: MusicCast only, no HDMI, no tuner",
   "yxc": {
-    "source": "yamaha-yxc-nodejs lib/data/WX30_317_208.json",
+    "source": "yamaha-yxc-nodejs lib/data/WX30_317_208.json; netusb/getPlayInfo: YXC Basic 1.10 §7.2 example answer (200 s of 314 s) with the input recorded here",
     "model": "WX-030",
     "answers": {
       "system/getDeviceInfo": {
@@ -291,22 +291,18 @@
       "netusb/getPlayInfo": {
         "response_code": 0,
         "input": "mc_link",
-        "play_queue_type": "system",
         "playback": "stop",
         "repeat": "off",
-        "shuffle": "off",
-        "play_time": 0,
-        "total_time": 0,
-        "artist": "",
-        "album": "",
-        "track": "",
-        "albumart_url": "",
-        "albumart_id": 8,
-        "usb_devicetype": "unknown",
-        "auto_stopped": false,
-        "attribute": 0,
-        "repeat_available": [],
-        "shuffle_available": []
+        "shuffle": "on",
+        "play_time": 200,
+        "total_time": 314,
+        "artist": "尾崎豊",
+        "album": "壊れた扉から",
+        "track": "Forget-me-not",
+        "albumart_url": "/YamahaRemoteControl/AlbumART/AlbumART.jpg",
+        "albumart_id": 18,
+        "usb_devicetype": "msc",
+        "attribute": 511
       },
       "netusb/getPresetInfo": {
         "response_code": 0,
