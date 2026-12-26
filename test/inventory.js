@@ -82,13 +82,6 @@ const PACING_HOOKS = [];
 /** A table row whose name is the adapter's own `info` (suite "a name that is the adapter's own"); nothing answers there. */
 const RESERVED_ROW = { name: "info", ip: "127.0.0.252" };
 
-/**
- * The fields an update must bring to EVERY existing object — what the settle loop compares. Since round 61 the
- * upgrade assertion compares every field of `common`; the settle loop keeps this list: a second transport that
- * joins late refreshes these without adding a row.
- */
-const COMPARED = ["name", "desc", "role", "type", "unit", "states", "min", "max", "step", "icon"];
-
 /** How many fixture devices devices.json lists — every one of them must build a tree. */
 const FIXTURE_DEVICES = loadFixtures().length;
 
@@ -186,10 +179,14 @@ const REPORT_PERSONAL = [
  * Drive the adapter with the fixtures. yamaha's fixtures are the device table (fixtureNative, set before the start):
  * the adapter connects to them on its own, so feeding them is waiting until every fixture device is built.
  *
+ * Not every protocol: the hang and fault suites feed while a counterpart gives no answer, and a protocol a fresh
+ * installation never heard from is not asked again before the next connect — waitForAdapterWork asks for it.
+ *
  * @param {import("@iobroker/testing").IntegrationTestHarness} harness
  */
 async function feedFixtures(harness) {
-  await waitForAdapterWork(harness);
+  await refreshesEnded(harness, await devicesConnected(harness));
+  await treeQuiet(harness);
 }
 
 /**
@@ -260,20 +257,12 @@ async function fixtureNative(extra = {}) {
 }
 
 /**
- * Wait until the adapter has DONE its work: every fixture device built a tree and reported connected in the CURRENT
- * process, every YNCA background refresh of that process ended, and the tree is quiet. Each step ends at what it
- * observes; its cap is only the limit, and running into it is red.
- *
- * ⚠️ On a SEEDED tree (the upgrade suite) the old conditions were true one second after the start: every device
- * already had its states, and the row count of an existing tree does not grow when the adapter merely refreshes
- * it. Three conditions close that: a device counts only once it REPORTS connected, the report must come from the
- * running process (its `info.connection` changed after the instance's `alive` last turned true — a start the
- * harness plays after an instance-object write, or a second start, leaves the previous process's `true` behind),
- * and the quiet tree compares object CONTENT, not the row count.
+ * Step of {@link waitForAdapterWork}: every fixture device built a tree and reported connected in the running process.
  *
  * @param {import("@iobroker/testing").IntegrationTestHarness} harness the harness
+ * @returns {Promise<string[]>} the connected devices' ids
  */
-const waitForAdapterWork = workWaitOf(async function (harness) {
+async function devicesConnected(harness) {
   // The fleet suite "one device gone while the channel lives" lets one fixture answer nothing — it never connects.
   const deviceCount = fixtures.devices.length - (process.env[DROP_DEVICE_SWITCH] === "1" ? 1 : 0);
   // Built and connected in the running process. The adapter's OWN `yamaha.0.info.*` branch sits at the same
@@ -306,6 +295,16 @@ const waitForAdapterWork = workWaitOf(async function (harness) {
   if (!(await waitWindow("every fixture device connected", 300000, allConnected))) {
     throw new Error(`only ${connected.length} of ${deviceCount} fixture devices connected`);
   }
+  return connected;
+}
+
+/**
+ * Step of {@link waitForAdapterWork}: every YNCA background refresh of the running process ended.
+ *
+ * @param {import("@iobroker/testing").IntegrationTestHarness} harness the harness
+ * @param {string[]} connected the connected devices' ids
+ */
+async function refreshesEnded(harness, connected) {
   // A YNCA device that came up on its remembered shape re-asks every function in the background (100 ms per line,
   // the specification's pace) and writes its device object when that taught it something — the tree is final only
   // after it (measured 2026-09-30: a refresh that learned something wrote the device object after the upgrade
@@ -335,26 +334,89 @@ const waitForAdapterWork = workWaitOf(async function (harness) {
   if (!(await waitWindow("every YNCA background refresh ended", 180000, refreshed, 500))) {
     throw new Error(`YNCA not done in the running process: ${open.join(", ")}`);
   }
-  // Then quiet: the datapoint balance settles five seconds after the last device, and a device object the refresh
-  // taught something is written within 4.5 s after it (the device patch window) — eight unchanged readings a second
-  // apart cover both.
+}
+
+/**
+ * Step of {@link waitForAdapterWork}: nothing in the tree changes any more.
+ *
+ * @param {import("@iobroker/testing").IntegrationTestHarness} harness the harness
+ */
+async function treeQuiet(harness) {
+  // Then quiet, over all the inventory records — whole objects (`native` too) and every value: the first values are
+  // written without anybody waiting for them, the datapoint balance settles five seconds after the last device, and a
+  // device object the refresh taught something is written within 4.5 s after it (the device patch window). Eight
+  // unchanged readings a second apart cover both.
   let previous = "";
   let stable = 0;
   const quiet = async () => {
-    const list = await harness.objects.getObjectListAsync({ startkey: NS, endkey: `${NS}香` });
-    const fingerprint = JSON.stringify(
-      list.rows
-        .map(row => [row.id, row.value?.type, ...COMPARED.map(field => row.value?.common?.[field])])
-        .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
-    );
-    stable = fingerprint === previous && list.rows.length > 0 ? stable + 1 : 0;
+    const objects = await dumpObjects(harness);
+    const fingerprint = JSON.stringify([objects, await dumpStates(harness)]);
+    stable = fingerprint === previous && Object.keys(objects).length > 0 ? stable + 1 : 0;
     previous = fingerprint;
     return stable >= 8;
   };
   if (!(await waitWindow("the tree falls quiet", 120000, quiet))) {
-    assert.ok(previous.length > 2, "no objects created — the fixture devices did not reach the adapter");
+    assert.ok(previous.length > "[{},{}]".length, "no objects created — the fixture devices did not reach the adapter");
     throw new Error("the object tree did not stay unchanged for eight seconds within two minutes");
   }
+}
+
+/**
+ * Wait until the adapter has DONE its work: every fixture device built a tree and reported connected in the CURRENT
+ * process, over every protocol its capture answers, every YNCA background refresh of that process ended, every device id
+ * is decided, and the tree is quiet. Each step ends at what it observes; its cap is only the limit, and running into it
+ * is red.
+ *
+ * ⚠️ On a SEEDED tree (the upgrade suite) the old conditions were true one second after the start: every device
+ * already had its states, and the row count of an existing tree does not grow when the adapter merely refreshes
+ * it. Three conditions close that: a device counts only once it REPORTS connected, the report must come from the
+ * running process (its `info.connection` changed after the instance's `alive` last turned true — a start the
+ * harness plays after an instance-object write, or a second start, leaves the previous process's `true` behind),
+ * and the quiet tree compares object CONTENT, not the row count.
+ *
+ * @param {import("@iobroker/testing").IntegrationTestHarness} harness the harness
+ */
+const waitForAdapterWork = workWaitOf(async function (harness) {
+  const connected = await devicesConnected(harness);
+  // `info.connection` is true with the FIRST protocol that answers; one that missed its first attempt is brought back on
+  // a backoff and adds its datapoints then. Every protocol the capture answers must be up in the running process: the
+  // start and the stop both write false, so a `true` of this process is newer than its `alive`.
+  /** @type {string[]} */
+  let missing = [];
+  const everyProtocol = async () => {
+    const alive = await harness.states.getStateAsync(`system.adapter.${ADAPTER}.0.alive`);
+    missing = [];
+    for (const { id, transports } of fixtures.devices.filter(device => connected.includes(device.id))) {
+      for (const protocol of transports) {
+        const state = await harness.states.getStateAsync(`${NS}${id}.info.transports.${protocol}`);
+        if (state?.val !== true || !(state.lc >= alive?.lc)) {
+          missing.push(`${id} (${protocol})`);
+        }
+      }
+    }
+    return missing.length === 0;
+  };
+  if (!(await waitWindow("every protocol of every fixture device connected", 120000, everyProtocol))) {
+    throw new Error(`protocols that never connected: ${missing.join(", ")}`);
+  }
+  await refreshesEnded(harness, connected);
+  // The id decision runs beside the connect report and reaches the device object with its last coalesced write, at a
+  // moment nothing else shows: the mark itself is the end of it.
+  /** @type {string[]} */
+  let undecided = [];
+  const idsDecided = async () => {
+    undecided = [];
+    for (const id of connected) {
+      if ((await harness.objects.getObjectAsync(`${NS}${id}`))?.native?.idScheme !== 3) {
+        undecided.push(id);
+      }
+    }
+    return undecided.length === 0;
+  };
+  if (!(await waitWindow("every device id decided", 60000, idsDecided))) {
+    throw new Error(`devices without a decided id (native.idScheme): ${undecided.join(", ")}`);
+  }
+  await treeQuiet(harness);
 });
 
 /**
