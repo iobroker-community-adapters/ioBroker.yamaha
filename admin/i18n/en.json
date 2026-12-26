@@ -248,7 +248,7 @@
   "descRecentlyPlayed": "What was played before, as JSON — number, input and name per entry, plus cover and play count where the device reports them.",
   "remoteControl": "Remote control",
   "repeat": "Repeat",
-  "alarmRepeat": "Repeat",
+  "alarmRepeat": "Alarm repeat",
   "rhapsody": "Rhapsody",
   "rowsJSON": "Rows (JSON)",
   "saveToPreset0FirstFreeSlot": "Save to preset (0 = first free slot)",

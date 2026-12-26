@@ -248,7 +248,7 @@
   "descRecentlyPlayed": "Co grało wcześniej, w postaci JSON: numer, wejście i nazwa wpisu, a także okładka i licznik odtworzeń, jeśli urządzenie je podaje.",
   "remoteControl": "Pilot",
   "repeat": "Powtarzanie",
-  "alarmRepeat": "Powtarzanie",
+  "alarmRepeat": "Powtarzanie budzika",
   "rhapsody": "Rhapsody",
   "rowsJSON": "Wiersze (JSON)",
   "saveToPreset0FirstFreeSlot": "Zapisz w pamięci (0 = pierwsza wolna)",

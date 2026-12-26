@@ -248,7 +248,7 @@
   "descRecentlyPlayed": "Wat eerder speelde, als JSON — nummer, ingang en naam per item, plus hoes en afspeelteller waar het apparaat die meldt.",
   "remoteControl": "Afstandsbediening",
   "repeat": "Herhalen",
-  "alarmRepeat": "Herhalen",
+  "alarmRepeat": "Wekker herhalen",
   "rhapsody": "Rhapsody",
   "rowsJSON": "Regels (JSON)",
   "saveToPreset0FirstFreeSlot": "Opslaan op voorkeuze (0 = eerste vrije)",

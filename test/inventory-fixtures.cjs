@@ -6,8 +6,9 @@
 //
 // The captures are real device answers, taken from the bundled reference material — 16 YNCA
 // protocols recorded by the `ynca` Python tool, the MusicCast endpoint collections of
-// `yamaha-yxc-nodejs`, the 2026-09-01 three-protocol harvest of an RX-V6A and the openHAB
-// captures of a 2008 RX-V3900 (all scrubbed of their owners' configuration). No device answers
+// `yamaha-yxc-nodejs` and `ioBroker.musiccast`, the 2026-09-01 three-protocol harvest of an RX-V6A, the openHAB
+// captures of a 2008 RX-V3900 and an HTR-4069 and the RX-V673 answers of `mopidy-yamaha` (all scrubbed of their
+// owners' configuration; each file names its source). No device answers
 // what the model it stands for cannot answer: an unknown YNCA function gets `@UNDEFINED`, an
 // unknown MusicCast endpoint response_code 5, an unknown XML node `RC="2"`, a missing device
 // description HTTP 404 — exactly as a real device does. That is what keeps the inventory honest.
@@ -174,6 +175,23 @@ function yxcAnswers(yxc) {
     answers["main/getStatus"] = { response_code: 0, power: "standby", volume: 0, mute: false, input: "net_radio" };
   }
   return answers;
+}
+
+/**
+ * The XML capture of a receiver that is switched on: the HTR-4069 was recorded in standby, and a fresh installation is
+ * read in completely only from a receiver that is on (Y-01) — the same switch the YNCA receivers get.
+ *
+ * @param {Fixture["xml"]} xml the fixture's xml block
+ * @returns {Fixture["xml"]} the block with `Main_Zone` switched on
+ */
+function switchedOn(xml) {
+  const status = xml?.answers["Main_Zone/Basic_Status"];
+  return xml && status
+    ? {
+        ...xml,
+        answers: { ...xml.answers, "Main_Zone/Basic_Status": status.replace("<Power>Standby<", "<Power>On<") },
+      }
+    : xml;
 }
 
 /**
@@ -382,7 +400,8 @@ async function startFixtureDevices() {
   // The YNCA answer tables, kept to switch a receiver on and off (`MAIN:PWR`, what the adapter reads as "switched
   // on"). The captures of the RX-V6A and the RX-V473 were taken in standby.
   const yncaAnswers = [];
-  for (const fixture of fixtures) {
+  for (const loaded of fixtures) {
+    const fixture = { ...loaded, xml: switchedOn(loaded.xml) };
     const answers = fixture.ynca ? { ...fixture.ynca.answers } : undefined;
     if (answers) {
       yncaAnswers.push({ answers, capture: { ...answers } });

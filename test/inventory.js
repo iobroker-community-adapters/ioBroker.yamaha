@@ -160,17 +160,29 @@ const SEND_CONFIRMED = [];
  * file under test/ (B02 checks it), so the list cannot name something the run never sees.
  */
 const REPORT_PERSONAL = [
-  // the MusicCast network name and WLAN a user sets (wx030.json, ysp1600.json)
+  // the MusicCast network name and WLAN a user sets (wx030.json, ysp1600.json; the scrubbed ones of the later captures)
   "Badezimmer",
   "shootingrange 4",
+  "Living Room",
+  "Home Network",
   // the serial numbers (system_id, XML System_ID) and MACs (device_id) of the fixture receivers
   "0B23E7D3",
   "0B587073",
   "0E897553",
   "0CE4E483",
+  "06EB9093",
+  "04843D43",
+  "03715C73",
+  "0D555663",
+  "054E5023",
+  "0FFFFFFF",
   "00A0DED15025",
   "00A0DED4F504",
   "AC44F241D7D9",
+  "00A0DEEB9093",
+  "00A0DE843D43",
+  "00A0DE715C73",
+  "00A0DE555663",
   // the room name the typed row of the device table carries — its device id falls back to it (inventory-fixtures.cjs)
   "Kueche",
 ];
@@ -645,7 +657,7 @@ inventory({
   waitForAdapterWork,
   suites(suite) {
     const previousFile = process.env.INVENTORY_PREVIOUS;
-    // The second switch position, on the same eight fixtures. Unit tests cover the mapping; only
+    // The second switch position, on the same fixtures. Unit tests cover the mapping; only
     // a full run proves that EVERY device class — dB receiver, numeric receiver, speaker,
     // soundbar, CD system, and the YNCA-only and XML-only receivers — actually reaches the
     // percent presentation, in every zone.

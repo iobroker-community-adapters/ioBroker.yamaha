@@ -108,12 +108,15 @@ describe("parseYxcTunerInfo", () => {
   test("maps band, the active band's frequency (kHz), preset/tuned and RDS", () => {
     // Real RX-V685 tuner getPlayInfo shape: band + nested per-band freq + rds.
     expect(
-      parseYxcTunerInfo({
-        band: "fm",
-        fm: { preset: 0, freq: 100900, tuned: false },
-        am: { preset: 0, freq: 1080 },
-        rds: { radio_text_a: "Hit", radio_text_b: "" },
-      }),
+      parseYxcTunerInfo(
+        {
+          band: "fm",
+          fm: { preset: 0, freq: 100900, tuned: false },
+          am: { preset: 0, freq: 1080 },
+          rds: { radio_text_a: "Hit", radio_text_b: "" },
+        },
+        true,
+      ),
     ).toEqual([
       { id: "tuner.band", value: "fm" },
       { id: "tuner.frequency", value: 100900 },
@@ -129,25 +132,25 @@ describe("parseYxcTunerInfo", () => {
   test("reads the DAB frequency and DAB detail states when the active band is dab", () => {
     // RX-A2070 reports band "dab" with the frequency nested under dab; the dab block's
     // detail fields land on the tuner.dab.* ids shared with the YNCA DAB subunit.
-    expect(parseYxcTunerInfo({ band: "dab", dab: { freq: 180064, status: "ready", service_label: "ENERGY" } })).toEqual(
-      [
-        { id: "tuner.band", value: "dab" },
-        { id: "tuner.frequency", value: 180064 },
-        // DAB has no `tuned` — a ready station is tuned; the FM texts go (YXC Basic §6.2, C39).
-        { id: "tuner.tuned", value: true },
-        { id: "tuner.audioMode", value: null },
-        { id: "tuner.rdsText", value: "" },
-        { id: "tuner.rdsTextB", value: "" },
-        { id: "tuner.rdsService", value: "" },
-        { id: "tuner.rdsProgramType", value: "" },
-        { id: "tuner.dab.serviceLabel", value: "ENERGY" },
-        { id: "tuner.dab.status", value: "ready" },
-      ],
-    );
+    expect(
+      parseYxcTunerInfo({ band: "dab", dab: { freq: 180064, status: "ready", service_label: "ENERGY" } }, true),
+    ).toEqual([
+      { id: "tuner.band", value: "dab" },
+      { id: "tuner.frequency", value: 180064 },
+      // DAB has no `tuned` — a ready station is tuned; the FM texts go (YXC Basic §6.2, C39).
+      { id: "tuner.tuned", value: true },
+      { id: "tuner.audioMode", value: null },
+      { id: "tuner.rdsText", value: "" },
+      { id: "tuner.rdsTextB", value: "" },
+      { id: "tuner.rdsService", value: "" },
+      { id: "tuner.rdsProgramType", value: "" },
+      { id: "tuner.dab.serviceLabel", value: "ENERGY" },
+      { id: "tuner.dab.status", value: "ready" },
+    ]);
   });
 
   test("reads the AM frequency when the active band is am, and tolerates a missing rds block", () => {
-    expect(parseYxcTunerInfo({ band: "am", am: { freq: 1440 }, fm: { freq: 0 } })).toEqual([
+    expect(parseYxcTunerInfo({ band: "am", am: { freq: 1440 }, fm: { freq: 0 } }, true)).toEqual([
       { id: "tuner.band", value: "am" },
       { id: "tuner.frequency", value: 1440 },
       { id: "tuner.tuned", value: false },
@@ -160,8 +163,20 @@ describe("parseYxcTunerInfo", () => {
     ]);
   });
 
+  test("writes no RDS value where the tuner declares no rds, whatever the answer carries", () => {
+    // ISX-18D: func_list without `rds`, so its RDS datapoints do not exist.
+    const ids = (info: unknown): string[] => parseYxcTunerInfo(info, false).map(update => update.id);
+    expect(ids({ band: "fm", fm: { freq: 107950 } })).toEqual([
+      "tuner.band",
+      "tuner.frequency",
+      "tuner.tuned",
+      "tuner.audioMode",
+    ]);
+    expect(ids({ band: "fm", rds: { radio_text_a: "Hit" } })).toEqual(["tuner.band"]);
+  });
+
   test("returns an empty list for a malformed response", () => {
-    expect(parseYxcTunerInfo(null)).toEqual([]);
+    expect(parseYxcTunerInfo(null, true)).toEqual([]);
   });
 });
 

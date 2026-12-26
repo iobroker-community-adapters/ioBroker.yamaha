@@ -1,0 +1,122 @@
+{
+  "htr-4069-5023.multiroom.zoneB.volume": {
+    "id": "htr-4069-5023.multiroom.zoneB.volume",
+    "recorded": -345,
+    "unit": "dB·dm/m",
+    "file": "test/fixtures/inventory/htr4069.json"
+  },
+  "htr-4069-5023.volume": {
+    "id": "htr-4069-5023.volume",
+    "recorded": -460,
+    "unit": "dB·dm/m",
+    "file": "test/fixtures/inventory/htr4069.json"
+  },
+  "isx-18d-5c73.clock.alarm.fadeInterval": {
+    "id": "isx-18d-5c73.clock.alarm.fadeInterval",
+    "recorded": 180,
+    "unit": "s",
+    "file": "test/fixtures/inventory/isx18d.json"
+  },
+  "r-n500.tuner.frequency": {
+    "id": "r-n500.tuner.frequency",
+    "recorded": 99.2,
+    "unit": "MHz",
+    "file": "test/fixtures/inventory/rn500.json"
+  },
+  "r-n500.volume": {
+    "id": "r-n500.volume",
+    "recorded": -49.5,
+    "unit": "dB",
+    "file": "test/fixtures/inventory/rn500.json"
+  },
+  "rx-a2a-e7d3.multiroom.*.sound.bass": {
+    "id": "rx-a2a-e7d3.multiroom.zone2.sound.bass",
+    "recorded": 3,
+    "unit": "dB",
+    "file": "test/fixtures/inventory/rxa2070.json"
+  },
+  "rx-a2a-e7d3.multiroom.*.sound.treble": {
+    "id": "rx-a2a-e7d3.multiroom.zone2.sound.treble",
+    "recorded": 2,
+    "unit": "dB",
+    "file": "test/fixtures/inventory/rxa2070.json"
+  },
+  "rx-a2a-e7d3.tuner.dab.bitRate": {
+    "id": "rx-a2a-e7d3.tuner.dab.bitRate",
+    "recorded": 72,
+    "unit": "kbps",
+    "file": "test/fixtures/inventory/rxa2070.json"
+  },
+  "rx-a2a-e7d3.tuner.frequency": {
+    "id": "rx-a2a-e7d3.tuner.frequency",
+    "recorded": 180064,
+    "unit": "kHz",
+    "file": "test/fixtures/inventory/rxa2070.json"
+  },
+  "rx-a2a-e7d3.volume": {
+    "id": "rx-a2a-e7d3.volume",
+    "recorded": -47.5,
+    "unit": "dB",
+    "file": "test/fixtures/inventory/rxa2070.json"
+  },
+  "rx-a3080-9093.multiroom.*.volume": {
+    "id": "rx-a3080-9093.multiroom.zone2.volume",
+    "recorded": -40,
+    "unit": "dB",
+    "file": "test/fixtures/inventory/rxa3080.json"
+  },
+  "rx-a3080-9093.volume": {
+    "id": "rx-a3080-9093.volume",
+    "recorded": -39,
+    "unit": "dB",
+    "file": "test/fixtures/inventory/rxa3080.json"
+  },
+  "rx-v3900-e483.sound.bass": {
+    "id": "rx-v3900-e483.sound.bass",
+    "recorded": 15,
+    "unit": "dB·dm/m",
+    "file": "test/fixtures/inventory/rxv3900.json"
+  },
+  "rx-v3900-e483.sound.treble": {
+    "id": "rx-v3900-e483.sound.treble",
+    "recorded": -20,
+    "unit": "dB·dm/m",
+    "file": "test/fixtures/inventory/rxv3900.json"
+  },
+  "rx-v3900-e483.volume": {
+    "id": "rx-v3900-e483.volume",
+    "recorded": -460,
+    "unit": "dB·dm/m",
+    "file": "test/fixtures/inventory/rxv3900.json"
+  },
+  "rx-v473.tuner.frequency": {
+    "id": "rx-v473.tuner.frequency",
+    "recorded": 98.1,
+    "unit": "MHz",
+    "file": "test/fixtures/inventory/rxv473.json"
+  },
+  "rx-v473.volume": {
+    "id": "rx-v473.volume",
+    "recorded": -40,
+    "unit": "dB",
+    "file": "test/fixtures/inventory/rxv473.json"
+  },
+  "rx-v673-ffff.volume": {
+    "id": "rx-v673-ffff.volume",
+    "recorded": -800,
+    "unit": "dB·dm/m",
+    "file": "test/fixtures/inventory/rxv673.json"
+  },
+  "rx-v6a.tuner.frequency": {
+    "id": "rx-v6a.tuner.frequency",
+    "recorded": 98.1,
+    "unit": "MHz",
+    "file": "test/fixtures/inventory/rxv6a.json"
+  },
+  "wx-051-5663.clock.alarm.fadeInterval": {
+    "id": "wx-051-5663.clock.alarm.fadeInterval",
+    "recorded": 180,
+    "unit": "s",
+    "file": "test/fixtures/inventory/wx051.json"
+  }
+}

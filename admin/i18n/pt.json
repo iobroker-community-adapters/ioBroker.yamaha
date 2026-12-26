@@ -248,7 +248,7 @@
   "descRecentlyPlayed": "O que tocou antes, em JSON — número, entrada e nome por registo, mais capa e contagem de reproduções quando o aparelho as indica.",
   "remoteControl": "Comando",
   "repeat": "Repetir",
-  "alarmRepeat": "Repetir",
+  "alarmRepeat": "Repetir alarme",
   "rhapsody": "Rhapsody",
   "rowsJSON": "Linhas (JSON)",
   "saveToPreset0FirstFreeSlot": "Guardar na memória (0 = primeira livre)",

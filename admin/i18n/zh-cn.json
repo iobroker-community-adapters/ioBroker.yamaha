@@ -248,7 +248,7 @@
   "descRecentlyPlayed": "此前播放过的内容，以 JSON 给出：每条含编号、输入源和名称，设备提供时还含封面与播放次数。",
   "remoteControl": "遥控器",
   "repeat": "重复",
-  "alarmRepeat": "重复",
+  "alarmRepeat": "重复闹钟",
   "rhapsody": "Rhapsody",
   "rowsJSON": "行（JSON）",
   "saveToPreset0FirstFreeSlot": "保存到预设（0 = 第一个空位）",

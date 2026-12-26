@@ -1,0 +1,943 @@
+{
+  "id": "wx051",
+  "ip": "10.10.0.22",
+  "class": "speaker",
+  "why": "wireless speaker of the 2022 generation: an alarm with snooze",
+  "yxc": {
+    "source": "yamaha-yxc-nodejs lib/data/WX_51_199_213.json (scrubbed: network, location, list entries, input names)",
+    "model": "WX-051",
+    "answers": {
+      "system/getDeviceInfo": {
+        "response_code": 0,
+        "model_name": "WX-051",
+        "destination": "G",
+        "device_id": "00A0DE555663",
+        "system_id": "0D555663",
+        "system_version": 1.99,
+        "api_version": 2.13,
+        "netmodule_generation": 2,
+        "netmodule_version": "1412 ",
+        "netmodule_checksum": "BBFEA75D",
+        "serial_number": "",
+        "category_code": 6,
+        "operation_mode": "normal",
+        "update_error_code": "00000000",
+        "update_data_type": 0
+      },
+      "system/getNetworkStatus": {
+        "response_code": 0,
+        "network_name": "Living Room",
+        "connection": "wireless_lan",
+        "dhcp": true,
+        "ip_address": "192.168.1.20",
+        "subnet_mask": "255.255.255.0",
+        "default_gateway": "192.168.1.1",
+        "dns_server_1": "192.168.1.1",
+        "dns_server_2": "0.0.0.0",
+        "wireless_lan": {
+          "enable": true,
+          "ssid": "Home Network",
+          "type": "wpa2-psk(aes)",
+          "key": "",
+          "ch": 56,
+          "strength": 64
+        },
+        "musiccast_network": {
+          "ready": true,
+          "device_type": "standard",
+          "child_num": 0,
+          "ch": 0,
+          "initial_join_running": false,
+          "wlan1_ch": 0,
+          "dfs": {
+            "option": true,
+            "radar_ch": 0
+          }
+        },
+        "mac_address": {
+          "wired_lan": "00A0DE000000",
+          "wireless_lan": "00A0DE000000",
+          "wireless_direct": "00A0DE000000"
+        },
+        "airplay_pin": "",
+        "ipv6": {
+          "enable": true,
+          "address": "fe80::1"
+        }
+      },
+      "system/getFuncStatus": {
+        "response_code": 0,
+        "auto_power_standby": true,
+        "dimmer": 1
+      },
+      "system/getLocationInfo": {
+        "response_code": 0,
+        "id": "00000000000000000000000000000000",
+        "name": "Home",
+        "zone_list": {
+          "main": true
+        }
+      },
+      "system/getFeatures": {
+        "response_code": 0,
+        "system": {
+          "func_list": [
+            "wired_lan",
+            "wireless_lan",
+            "network_standby",
+            "bluetooth_tx_setting",
+            "bluetooth_tx_connectivity_type",
+            "dfs_option",
+            "auto_power_standby",
+            "dimmer",
+            "airplay",
+            "disklavier_settings",
+            "background_download",
+            "remote_info",
+            "network_reboot",
+            "system_reboot",
+            "analytics"
+          ],
+          "zone_num": 1,
+          "input_list": [
+            {
+              "id": "napster",
+              "distribution_enable": true,
+              "rename_enable": false,
+              "account_enable": true,
+              "play_info_type": "netusb"
+            },
+            {
+              "id": "spotify",
+              "distribution_enable": true,
+              "rename_enable": false,
+              "account_enable": false,
+              "play_info_type": "netusb"
+            },
+            {
+              "id": "qobuz",
+              "distribution_enable": true,
+              "rename_enable": false,
+              "account_enable": true,
+              "play_info_type": "netusb"
+            },
+            {
+              "id": "tidal",
+              "distribution_enable": true,
+              "rename_enable": false,
+              "account_enable": true,
+              "play_info_type": "netusb"
+            },
+            {
+              "id": "deezer",
+              "distribution_enable": true,
+              "rename_enable": false,
+              "account_enable": true,
+              "play_info_type": "netusb"
+            },
+            {
+              "id": "amazon_music",
+              "distribution_enable": true,
+              "rename_enable": false,
+              "account_enable": true,
+              "play_info_type": "netusb"
+            },
+            {
+              "id": "alexa",
+              "distribution_enable": true,
+              "rename_enable": false,
+              "account_enable": false,
+              "play_info_type": "netusb"
+            },
+            {
+              "id": "airplay",
+              "distribution_enable": false,
+              "rename_enable": false,
+              "account_enable": false,
+              "play_info_type": "netusb"
+            },
+            {
+              "id": "mc_link",
+              "distribution_enable": false,
+              "rename_enable": true,
+              "account_enable": false,
+              "play_info_type": "netusb"
+            },
+            {
+              "id": "server",
+              "distribution_enable": true,
+              "rename_enable": true,
+              "account_enable": false,
+              "play_info_type": "netusb"
+            },
+            {
+              "id": "net_radio",
+              "distribution_enable": true,
+              "rename_enable": true,
+              "account_enable": false,
+              "play_info_type": "netusb"
+            },
+            {
+              "id": "bluetooth",
+              "distribution_enable": true,
+              "rename_enable": false,
+              "account_enable": false,
+              "play_info_type": "netusb"
+            },
+            {
+              "id": "digital",
+              "distribution_enable": true,
+              "rename_enable": true,
+              "account_enable": false,
+              "play_info_type": "none"
+            },
+            {
+              "id": "aux1",
+              "distribution_enable": true,
+              "rename_enable": true,
+              "account_enable": false,
+              "play_info_type": "none"
+            },
+            {
+              "id": "aux2",
+              "distribution_enable": true,
+              "rename_enable": true,
+              "account_enable": false,
+              "play_info_type": "none"
+            }
+          ],
+          "range_step": [
+            {
+              "id": "dimmer",
+              "min": 0,
+              "max": 2,
+              "step": 1
+            }
+          ],
+          "bluetooth": {
+            "update_cancelable": true,
+            "tx_connectivity_type_max": 3
+          }
+        },
+        "zone": [
+          {
+            "id": "main",
+            "func_list": [
+              "power",
+              "sleep",
+              "volume",
+              "mute",
+              "sound_program",
+              "equalizer",
+              "signal_info",
+              "prepare_input_change",
+              "link_control",
+              "link_audio_delay"
+            ],
+            "input_list": [
+              "napster",
+              "spotify",
+              "qobuz",
+              "tidal",
+              "deezer",
+              "amazon_music",
+              "alexa",
+              "airplay",
+              "mc_link",
+              "server",
+              "net_radio",
+              "bluetooth",
+              "digital",
+              "aux1",
+              "aux2"
+            ],
+            "sound_program_list": ["standard", "bass_booster"],
+            "equalizer_mode_list": ["manual"],
+            "link_control_list": ["speed", "standard", "stability"],
+            "link_audio_delay_list": ["audio_sync_on", "balanced", "audio_sync_off"],
+            "range_step": [
+              {
+                "id": "volume",
+                "min": 0,
+                "max": 60,
+                "step": 1
+              },
+              {
+                "id": "equalizer",
+                "min": -10,
+                "max": 10,
+                "step": 1
+              }
+            ],
+            "ccs_supported": ["connected_speaker"]
+          }
+        ],
+        "netusb": {
+          "func_list": ["recent_info", "play_queue", "mc_playlist", "streaming_service_use", "previous_force"],
+          "preset": {
+            "num": 40
+          },
+          "recent_info": {
+            "num": 40
+          },
+          "play_queue": {
+            "size": 200
+          },
+          "mc_playlist": {
+            "size": 200,
+            "num": 5
+          },
+          "net_radio_type": "airable"
+        },
+        "distribution": {
+          "version": 2,
+          "compatible_client": [2],
+          "client_max": 19,
+          "server_zone_list": ["main"],
+          "mc_surround": {
+            "version": 1,
+            "func_list": ["mcss_error_info"],
+            "master_role": {
+              "surround_pair": false,
+              "stereo_pair": true,
+              "subwoofer_pair": true
+            },
+            "slave_role": {
+              "surround_pair_l_or_r": true,
+              "surround_pair_lr": true,
+              "subwoofer_pair": false
+            }
+          }
+        },
+        "clock": {
+          "func_list": ["date_and_time", "alarm", "snooze"],
+          "range_step": [
+            {
+              "id": "alarm_volume",
+              "min": 5,
+              "max": 60,
+              "step": 1
+            },
+            {
+              "id": "alarm_fade",
+              "min": 180,
+              "max": 180,
+              "step": 1
+            }
+          ],
+          "alarm_fade_type_num": 1,
+          "alarm_mode_list": ["oneday"],
+          "alarm_input_list": [
+            "none",
+            "server",
+            "net_radio",
+            "napster",
+            "spotify",
+            "qobuz",
+            "tidal",
+            "deezer",
+            "amazon_music"
+          ],
+          "alarm_preset_list": ["netusb"]
+        },
+        "ccs": {
+          "supported": true
+        }
+      },
+      "netusb/getPlayInfo": {
+        "response_code": 0,
+        "input": "mc_link",
+        "play_queue_type": "system",
+        "playback": "stop",
+        "repeat": "off",
+        "shuffle": "off",
+        "play_time": 0,
+        "total_time": 0,
+        "artist": "",
+        "album": "",
+        "track": "",
+        "albumart_url": "",
+        "albumart_id": 431,
+        "usb_devicetype": "unknown",
+        "auto_stopped": false,
+        "attribute": 0,
+        "repeat_available": [],
+        "shuffle_available": []
+      },
+      "netusb/getPresetInfo": {
+        "response_code": 0,
+        "preset_info": [
+          {
+            "input": "amazon_music",
+            "text": "Entry",
+            "attribute": 30
+          },
+          {
+            "input": "amazon_music",
+            "text": "Entry",
+            "attribute": 0
+          },
+          {
+            "input": "amazon_music",
+            "text": "Entry",
+            "attribute": 0
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "attribute": 30
+          },
+          {
+            "input": "amazon_music",
+            "text": "Entry",
+            "attribute": 0
+          },
+          {
+            "input": "amazon_music",
+            "text": "Entry",
+            "attribute": 0
+          },
+          {
+            "input": "amazon_music",
+            "text": "Entry",
+            "attribute": 0
+          },
+          {
+            "input": "amazon_music",
+            "text": "Entry",
+            "attribute": 0
+          },
+          {
+            "input": "amazon_music",
+            "text": "Entry",
+            "attribute": 0
+          },
+          {
+            "input": "amazon_music",
+            "text": "Entry",
+            "attribute": 0
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "attribute": 30
+          }
+        ],
+        "func_list": ["clear", "move"]
+      },
+      "netusb/getSettings": {
+        "response_code": 0,
+        "qobuz": {
+          "quality": {
+            "value": "hr_192_24",
+            "value_list": [
+              {
+                "value": "mp3_320",
+                "attribute": 1
+              },
+              {
+                "value": "cd_44_16",
+                "attribute": 1
+              },
+              {
+                "value": "hr_96_24",
+                "attribute": 0
+              },
+              {
+                "value": "hr_192_24",
+                "attribute": 0
+              }
+            ]
+          }
+        }
+      },
+      "netusb/getRecentInfo": {
+        "response_code": 0,
+        "recent_info": [
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "amazon_music",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 2,
+            "attribute": 0
+          },
+          {
+            "input": "amazon_music",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 2,
+            "attribute": 0
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 2,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 2,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 2,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "amazon_music",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 0
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 4,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          },
+          {
+            "input": "server",
+            "text": "Entry",
+            "albumart_url": "",
+            "play_count": 1,
+            "attribute": 30
+          }
+        ]
+      },
+      "clock/getSettings": {
+        "response_code": 0,
+        "auto_sync": true,
+        "alarm": {
+          "alarm_on": false,
+          "volume": 26,
+          "fade_interval": 180,
+          "fade_type": 1,
+          "mode": "oneday",
+          "repeat": false,
+          "oneday": {
+            "enable": true,
+            "time": "1000",
+            "beep": false,
+            "playback_type": "resume",
+            "resume": {
+              "input": "server"
+            },
+            "snooze": true
+          }
+        }
+      },
+      "main/getStatus": {
+        "response_code": 0,
+        "power": "on",
+        "sleep": 0,
+        "volume": 10,
+        "mute": false,
+        "max_volume": 60,
+        "input": "mc_link",
+        "input_text": "MC_LINK",
+        "distribution_enable": false,
+        "sound_program": "bass_booster",
+        "equalizer": {
+          "mode": "manual",
+          "low": 0,
+          "mid": 0,
+          "high": 0
+        },
+        "link_control": "standard",
+        "link_audio_delay": "balanced",
+        "disable_flags": 0
+      },
+      "main/getSoundProgramList": {
+        "response_code": 0,
+        "sound_program_list": ["bass_booster", "standard"]
+      },
+      "main/getSignalInfo": {
+        "response_code": 0,
+        "audio": {
+          "error": 0,
+          "format": "",
+          "fs": "",
+          "bit": "",
+          "bitrate": 0
+        }
+      }
+    }
+  }
+}

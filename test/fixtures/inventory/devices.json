@@ -54,5 +54,47 @@
     "deviceId": "rx-v3900-e483",
     "class": "avReceiver",
     "why": "2008 generation, XML/YNC only — the pre-2010 control path in its own dialect (Vol/Surr/Pgm), from the openHAB captures"
+  },
+  {
+    "id": "rxa3080",
+    "ip": "10.10.0.19",
+    "deviceId": "rx-a3080-9093",
+    "class": "avReceiver",
+    "why": "the largest MusicCast receiver: four zones, three HDMI outputs, speaker pattern, video preset and Surround:AI"
+  },
+  {
+    "id": "yas408",
+    "ip": "10.10.0.20",
+    "deviceId": "yas-408-3d43",
+    "class": "soundbar",
+    "why": "soundbar with 3D surround and bass extension"
+  },
+  {
+    "id": "isx18d",
+    "ip": "10.10.0.21",
+    "deviceId": "isx-18d-5c73",
+    "class": "speaker",
+    "why": "desk audio with a clock: display brightness, alarm and the 12/24-hour format"
+  },
+  {
+    "id": "wx051",
+    "ip": "10.10.0.22",
+    "deviceId": "wx-051-5663",
+    "class": "speaker",
+    "why": "wireless speaker of the 2022 generation: an alarm with snooze"
+  },
+  {
+    "id": "htr4069",
+    "ip": "10.10.0.23",
+    "deviceId": "htr-4069-5023",
+    "class": "avReceiver",
+    "why": "2014 generation, XML: speakers A/B and Zone B with its own power, volume, mute and interlock"
+  },
+  {
+    "id": "rxv673",
+    "ip": "10.10.0.24",
+    "deviceId": "rx-v673-ffff",
+    "class": "avReceiver",
+    "why": "2012 generation, XML without a device description: what the adapter then shows read-only (dialogue level)"
   }
 ]

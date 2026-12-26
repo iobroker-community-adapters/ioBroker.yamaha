@@ -248,7 +248,7 @@
   "descRecentlyPlayed": "Cosa è stato riprodotto prima, in JSON: numero, ingresso e nome per voce, più copertina e conteggio riproduzioni se l'apparecchio li riporta.",
   "remoteControl": "Telecomando",
   "repeat": "Ripeti",
-  "alarmRepeat": "Ripeti",
+  "alarmRepeat": "Ripeti sveglia",
   "rhapsody": "Rhapsody",
   "rowsJSON": "Righe (JSON)",
   "saveToPreset0FirstFreeSlot": "Salva su preselezione (0 = primo libero)",

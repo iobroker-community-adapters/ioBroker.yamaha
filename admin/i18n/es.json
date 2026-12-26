@@ -248,7 +248,7 @@
   "descRecentlyPlayed": "Lo que sonó antes, en JSON: número, entrada y nombre por registro, más carátula y número de reproducciones si el aparato los informa.",
   "remoteControl": "Mando a distancia",
   "repeat": "Repetir",
-  "alarmRepeat": "Repetir",
+  "alarmRepeat": "Repetir alarma",
   "rhapsody": "Rhapsody",
   "rowsJSON": "Filas (JSON)",
   "saveToPreset0FirstFreeSlot": "Guardar en presintonía (0 = primera libre)",

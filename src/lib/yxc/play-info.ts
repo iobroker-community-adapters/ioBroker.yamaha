@@ -259,9 +259,10 @@ export const DAB_FIELDS: Array<{
  * DAB details (on the YNCA-shared `tuner.dab.*` ids). Absent fields are skipped.
  *
  * @param tunerInfo the getPlayInfo("tuner") response object
+ * @param hasRds whether the tuner declares `rds` — without it the RDS datapoints do not exist (an ISX-18D)
  * @returns the tuner state updates, empty if malformed
  */
-export function parseYxcTunerInfo(tunerInfo: unknown): StateValue[] {
+export function parseYxcTunerInfo(tunerInfo: unknown, hasRds: boolean): StateValue[] {
   if (typeof tunerInfo !== "object" || tunerInfo === null) {
     return [];
   }
@@ -294,8 +295,8 @@ export function parseYxcTunerInfo(tunerInfo: unknown): StateValue[] {
       });
     }
   }
-  const rds = info.rds;
-  if ((typeof rds !== "object" || rds === null) && typeof band === "string") {
+  const rds = hasRds ? info.rds : undefined;
+  if (hasRds && (typeof rds !== "object" || rds === null) && typeof band === "string") {
     // §6.2: `rds` "Available only when RDS is valid" — gone with the FM station, so is its text.
     for (const id of ["tuner.rdsText", "tuner.rdsTextB", "tuner.rdsService", "tuner.rdsProgramType"]) {
       updates.push({ id, value: "" });

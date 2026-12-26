@@ -248,7 +248,7 @@
   "descRecentlyPlayed": "Was zuvor lief, als JSON — Nummer, Eingang und Name je Eintrag, dazu Cover und Abspielzahl, wo das Gerät sie meldet.",
   "remoteControl": "Fernbedienung",
   "repeat": "Wiederholen",
-  "alarmRepeat": "Wiederholen",
+  "alarmRepeat": "Wecker wiederholen",
   "rhapsody": "Rhapsody",
   "rowsJSON": "Zeilen (JSON)",
   "saveToPreset0FirstFreeSlot": "Auf Speicherplatz sichern (0 = erster freier)",

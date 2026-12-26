@@ -248,7 +248,7 @@
   "descRecentlyPlayed": "Що грало раніше, у форматі JSON: номер, вхід та ім'я запису, а також обкладинка й лічильник відтворень, якщо пристрій їх повідомляє.",
   "remoteControl": "Пульт",
   "repeat": "Повтор",
-  "alarmRepeat": "Повтор",
+  "alarmRepeat": "Повтор будильника",
   "rhapsody": "Rhapsody",
   "rowsJSON": "Рядки (JSON)",
   "saveToPreset0FirstFreeSlot": "Зберегти в пресет (0 = перший вільний)",

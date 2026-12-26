@@ -1592,7 +1592,7 @@ export class YxcDeviceController {
     try {
       const info = await via.getPlayInfo(arg);
       if (block === "tuner") {
-        for (const update of parseYxcTunerInfo(info)) {
+        for (const update of parseYxcTunerInfo(info, this.tunerFeatures?.funcs.includes("rds") ?? false)) {
           this.emit(update.id, update.value);
           if (update.id === "tuner.band") {
             this.lastTunerBand = String(update.value);

@@ -248,7 +248,7 @@
   "descRecentlyPlayed": "Ce qui a été joué auparavant, en JSON : numéro, entrée et nom par entrée, plus pochette et compteur de lectures si l'appareil les fournit.",
   "remoteControl": "Télécommande",
   "repeat": "Répéter",
-  "alarmRepeat": "Répéter",
+  "alarmRepeat": "Répéter le réveil",
   "rhapsody": "Rhapsody",
   "rowsJSON": "Lignes (JSON)",
   "saveToPreset0FirstFreeSlot": "Enregistrer dans un préréglage (0 = premier libre)",
